@@ -664,10 +664,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
 }
 
 pub fn run() {
-    // WebKitGTK's DMABUF renderer leaves the window blank on many Linux setups. This page barely
-    // animates, so nothing is lost by turning it off.
+    // WebKitGTK's DMABUF renderer leaves the window blank without a GPU-backed display (seen on X11).
+    // On Wayland it stays on: it draws with the graphics card and is far smoother.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 
