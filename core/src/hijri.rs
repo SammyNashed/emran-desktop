@@ -51,3 +51,12 @@ pub fn from_gregorian(date: Date) -> Option<HijriDate> {
     }
     None
 }
+
+/// Where a Hijri month starts: its first day as days since 1970-01-01, and its length.
+pub fn month_start(year: i32, month: u8) -> Option<(i64, u8)> {
+    let t = table();
+    let index = usize::try_from(year - t.first_year).ok()? * 12 + month.checked_sub(1)? as usize;
+    let length = *t.months.get(index)?;
+    let days: i64 = t.months[..index].iter().map(|&m| m as i64).sum();
+    Some((t.first_epoch_day + days, length))
+}

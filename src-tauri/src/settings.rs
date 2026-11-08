@@ -78,6 +78,7 @@ pub struct Settings {
     pub muted: bool,
     pub clock24: bool,
     pub autostart: bool,
+    pub onboarded: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +102,7 @@ impl Default for Settings {
             muted: false,
             clock24: true,
             autostart: false,
+            onboarded: false,
         }
     }
 }

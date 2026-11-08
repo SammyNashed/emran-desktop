@@ -177,54 +177,103 @@ function openAyah() {
 
 const ICON = (id) => `<svg class="icon"><use href="#${id}"/></svg>`;
 
-function adhkarTimeNow() {
+function adhkarNow() {
   const at = (key) => snap.today.times.find((t) => t.key === key).epoch_ms;
   const now = Date.now();
-  return (now >= at('Fajr') && now < at('Sunrise') + 3600000) || (now >= at('Asr') && now < at('Isha') + 5400000);
+  if (now >= at('Fajr') && now < at('Sunrise') + 3600000) return 'morning';
+  if (now >= at('Asr') && now < at('Isha') + 5400000) return 'evening';
+  return null;
 }
 
-function renderDoors() {
-  const doors = [['i-beads', tr('التسبيح', 'Tasbeeh'), false], ['i-book', tr('الأذكار', 'Adhkar'), adhkarTimeNow()], ['i-pages', tr('الأحاديث', 'Hadith'), false], ['i-saved', tr('المحفوظات', 'Saved'), false]];
-  $('doors').replaceChildren(...doors.map(([icon, text, dot]) => {
-    const b = el('button', 'door'); b.type = 'button';
-    const disc = el('span', 'disc'); disc.innerHTML = ICON(icon);
-    if (dot) disc.append(el('span', 'dot'));
-    b.append(disc, el('span', '', text));
-    return b;
-  }));
+// One suggestion for this moment, in the phone's order: adhkar time, Friday's Al-Kahf, otherwise Tasbeeh.
+function renderNowCard() {
+  const when = adhkarNow();
+  const friday = snap.today.weekday === 5;
+  let icon, title, reason, action;
+  if (when) {
+    icon = 'i-book'; title = when === 'morning' ? tr('أذكار الصباح', 'Morning Adhkar') : tr('أذكار المساء', 'Evening Adhkar');
+    reason = tr('حان وقتها الآن', 'It is their time now');
+    action = () => { go('adhkar'); Pages.adhkar.openFolder(when); };
+  } else if (friday) {
+    icon = 'i-book'; title = tr('سورة الكهف', 'Surah Al-Kahf'); reason = tr('سنّة يوم الجمعة', 'A Friday sunnah');
+    action = () => { go('quran'); Pages.quran.open(18, 1); };
+  } else {
+    icon = 'i-beads'; title = tr('التسبيح', 'Tasbeeh'); reason = tr('ذكرٌ يملأ وقتك', 'A moment of remembrance');
+    action = () => go('tasbeeh');
+  }
+  const card = $('now-card');
+  card.onclick = action;
+  card.innerHTML = `<span class="disc">${ICON(icon)}</span><span class="now-text"><b></b><span class="soft"></span></span><svg class="icon chevron"><use href="#i-chevron"/></svg>`;
+  card.querySelector('b').textContent = title;
+  card.querySelector('.soft').textContent = reason;
+}
+
+const NAV = [['home', 'i-home', 'الرئيسية', 'Home'], ['quran', 'i-book', 'القرآن', 'Quran'], ['adhkar', 'i-pages', 'الأذكار', 'Adhkar'], ['tasbeeh', 'i-beads', 'التسبيح', 'Tasbeeh'], ['hadith', 'i-hadith', 'الأحاديث', 'Hadith'], ['saved', 'i-saved', 'المحفوظات', 'Saved'], ['calendar', 'i-calendar', 'التقويم', 'Calendar'], ['settings', 'i-gear', 'الإعدادات', 'Settings']];
+
+function renderNav() {
+  $('brand-name').textContent = tr('عِمران', 'Emran');
+  const nav = $('nav');
+  if (!nav.querySelector('.nav-item')) {
+    for (const [id, icon] of NAV) {
+      const b = el('button', 'nav-item'); b.type = 'button'; b.dataset.page = id;
+      b.innerHTML = `${ICON(icon)}<span></span>`;
+      b.addEventListener('click', () => go(id));
+      nav.append(b);
+    }
+  }
+  for (const b of nav.querySelectorAll('.nav-item')) {
+    const row = NAV.find((n) => n[0] === b.dataset.page);
+    b.querySelector('span').textContent = ar() ? row[2] : row[3];
+  }
+  placePill();
+}
+
+function placePill() {
+  const active = $('nav').querySelector('.nav-item.active');
+  if (!active) return;
+  $('nav-pill').style.transform = `translateY(${active.offsetTop}px)`;
+  $('nav-pill').style.height = `${active.offsetHeight}px`;
+}
+
+// Where "now" sits between the day's six moments, as a share of the line.
+function dayProgress() {
+  const t = snap.today.times, now = Date.now();
+  if (now <= t[0].epoch_ms) return 0;
+  for (let i = 0; i < t.length - 1; i++) if (now < t[i + 1].epoch_ms) return (i + (now - t[i].epoch_ms) / (t[i + 1].epoch_ms - t[i].epoch_ms)) / (t.length - 1);
+  return 1;
+}
+
+function updateTrack() {
+  const today = snap.shown.offset === 0;
+  $('orb').hidden = !today;
+  const share = today ? dayProgress() : 0;
+  $('track-fill').style.width = `${share * 100}%`;
+  $('orb').style.insetInlineStart = `${share * 100}%`;
 }
 
 function renderHome() {
   const { next, today, shown, playing } = snap;
   $('place-name').textContent = cityLabel();
   $('dates').textContent = `${hijriLine(today)} · ${gregorianLine(today)}`;
-  $('calendar').setAttribute('aria-label', tr('التقويم', 'Calendar'));
-  $('calendar-day').textContent = today.day;
-  $('tab-home-label').textContent = tr('الرئيسية', 'Home');
-  $('tab-quran-label').textContent = tr('القرآن', 'Quran');
-  $('tab-settings-label').textContent = tr('الإعدادات', 'Settings');
   const stop = $('stop-home');
   stop.hidden = !playing;
   stop.textContent = tr('إيقاف الأذان', 'Stop Adhan');
   $('prev-day').setAttribute('aria-label', tr('اليوم السابق', 'Previous day'));
   $('next-day').setAttribute('aria-label', tr('اليوم التالي', 'Next day'));
-  $('day-title').innerHTML = '';
-  const title = document.createElement('b');
-  title.textContent = shown.estimated ? `${dayTitle(shown)} · ${tr('تقديري', 'Estimated')}` : dayTitle(shown);
-  $('day-title').append(title);
-  $('times').replaceChildren(...FIVE.map((key) => {
-    const row = shown.times.find((t) => t.key === key);
-    const cell = el('button', `time${shown.offset === 0 && next.key === key ? ' now' : ''}${pickedKey === key ? ' picked' : ''}`);
+  $('day-title').replaceChildren(el('b', '', shown.estimated ? `${dayTitle(shown)} · ${tr('تقديري', 'Estimated')}` : dayTitle(shown)));
+  $('times').replaceChildren(...shown.times.map((row) => {
+    const key = row.key;
+    const cell = el('button', `station${key === 'Sunrise' ? ' sunrise' : ''}${shown.offset === 0 && next.key === key ? ' now' : ''}${pickedKey === key ? ' picked' : ''}`);
     cell.type = 'button';
     cell.addEventListener('click', () => { pickedKey = pickedKey === key ? null : key; render(); });
-    const name = el('div', 'name', prayerName(key, shown.weekday));
     const clock = el('div', 'clock'); clock.dir = 'ltr'; setClock(clock, row.clock);
-    cell.append(name, clock);
+    cell.append(el('span', 'stop-dot'), el('div', 'name', prayerName(key, shown.weekday)), clock);
     return cell;
   }));
   renderHero();
-  renderDoors();
+  renderNowCard();
   renderAyah();
+  updateTrack();
 }
 
 function row(parent, title, value, onClick) {
@@ -297,7 +346,9 @@ function renderSettings() {
 function render() {
   document.documentElement.lang = lang();
   document.documentElement.dir = ar() ? 'rtl' : 'ltr';
+  renderNav();
   renderHome();
+  Pages[current]?.refresh?.();
   if (!$('settings').hidden) renderSettings();
   if (dialogUpdate) dialogUpdate();
   updateSky();
@@ -314,6 +365,9 @@ let refreshing = false;
 function tick() {
   if (!snap) return;
   renderHero();
+  const left = Math.max(0, Math.floor((snap.next.epoch_ms - Date.now()) / 1000));
+  $('mini-name').textContent = prayerName(snap.next.key, snap.next.weekday);
+  $('mini-count').textContent = hms(left);
   if (snap.next.epoch_ms <= Date.now() && !refreshing) {
     refreshing = true;
     refresh().finally(() => { setTimeout(() => { refreshing = false; }, 1000); });
@@ -444,19 +498,28 @@ async function openLocation() {
   });
 }
 
-function showPage(name) {
-  $('home').hidden = name !== 'home';
-  $('settings').hidden = name !== 'settings';
-  $('tab-home').classList.toggle('active', name === 'home');
-  $('tab-settings').classList.toggle('active', name === 'settings');
-  if (name === 'settings') renderSettings(); else fitAyah();
+let current = 'home';
+
+// Switches pages with a short rise, and slides the sidebar's pill to the new item.
+function go(name) {
+  current = name;
+  for (const id of ['home', 'quran', 'adhkar', 'tasbeeh', 'hadith', 'saved', 'calendar', 'settings']) $(id).hidden = id !== name;
+  for (const b of $('nav').querySelectorAll('.nav-item')) b.classList.toggle('active', b.dataset.page === name);
+  placePill();
+  const page = $(name);
+  page.classList.remove('enter');
+  void page.offsetWidth;
+  page.classList.add('enter');
+  $('mini').hidden = name === 'home';
+  if (name === 'settings') renderSettings();
+  else if (name === 'home') fitAyah();
+  else Pages[name]?.show?.();
   EmranSky.drawStars();
 }
 
 function stepDay(delta) { offset += delta; refresh(); }
 
-$('tab-home').addEventListener('click', () => showPage('home'));
-$('tab-settings').addEventListener('click', () => showPage('settings'));
+$('mini').addEventListener('click', () => go('home'));
 $('ayah').addEventListener('click', openAyah);
 $('back-next').addEventListener('click', () => { pickedKey = null; offset = 0; refresh(); });
 $('place').addEventListener('click', openLocation);
@@ -467,13 +530,5 @@ $('next-day').addEventListener('click', () => stepDay(1));
 $('day-title').addEventListener('click', () => { offset = 0; refresh(); });
 $('overlay').addEventListener('click', (e) => { if (e.target === $('overlay')) closeDialog(); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('overlay').hidden) closeDialog(); });
-window.addEventListener('resize', () => { EmranSky.redraw(); EmranSky.drawStars(); fitAyah(); });
+window.addEventListener('resize', () => { EmranSky.redraw(); EmranSky.drawStars(); fitAyah(); placePill(); });
 
-(async () => {
-  cities = await invoke('get_cities');
-  await refresh();
-  showPage('home');
-  await listen('changed', refresh);
-  setInterval(tick, 1000);
-  setInterval(updateSky, 60000);
-})();

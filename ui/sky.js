@@ -132,48 +132,48 @@
   };
   image.src = 'img/sky_clouds.webp';
 
-  const MASK_Y = [0, 0.06, 0.15, 0.24, 0.33, 0.42, 0.92, 0.96, 1];
-  const MASK_A = [0, 0, 0.156, 0.5, 0.844, 1, 1, 0.5, 0];
-  function maskAt(y) {
-    for (let i = 1; i < MASK_Y.length; i++) if (y <= MASK_Y[i]) return mixNumber(MASK_A[i - 1], MASK_A[i], (y - MASK_Y[i - 1]) / (MASK_Y[i] - MASK_Y[i - 1]));
-    return 0;
+  // Each layer is rendered once per colour change as one seamless tile, then only slid sideways by CSS.
+  function renderLayer(host, cells, perTile, shift, parts) {
+    const T = field.size, d = field.data;
+    const H = Math.ceil(innerHeight / 3), W = Math.ceil((perTile * H) / cells);
+    let canvases = host.children;
+    if (canvases.length !== 2) { host.replaceChildren(document.createElement('canvas'), document.createElement('canvas')); canvases = host.children; }
+    const [first, second] = canvases;
+    for (const c of [first, second]) { c.width = W; c.height = H; }
+    host.style.setProperty('--tile', `${W * 3}px`);
+    const g = first.getContext('2d');
+    const out = g.createImageData(W, H);
+    const step = T / W;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let r = 0, gr = 0, b = 0, a = 0;
+        for (const l of parts) {
+          const px = Math.floor(x * step + shift * (T / perTile)) % T, py = Math.floor(y * step) % T;
+          const v = d[(py * T + px) * 4 + l.channel] / 255;
+          const la = Math.min(1, Math.max(0, (v - l.lo) / (l.hi - l.lo))) * l.alpha;
+          const na = la + a * (1 - la);
+          if (na > 0) { r = (l.color[0] * la + r * a * (1 - la)) / na; gr = (l.color[1] * la + gr * a * (1 - la)) / na; b = (l.color[2] * la + b * a * (1 - la)) / na; }
+          a = na;
+        }
+        const i = (y * W + x) * 4;
+        out.data[i] = r * 255; out.data[i + 1] = gr * 255; out.data[i + 2] = b * 255; out.data[i + 3] = a * 255;
+      }
+    }
+    g.putImageData(out, 0, 0);
+    second.getContext('2d').drawImage(first, 0, 0);
   }
 
   function drawClouds() {
     if (!field || !lastSky) return;
     const sky = lastSky;
-    const canvas = document.getElementById('clouds');
-    const W = Math.ceil(innerWidth / 3), H = Math.ceil(innerHeight / 3);
-    canvas.width = W; canvas.height = H;
-    const g = canvas.getContext('2d');
-    const out = g.createImageData(W, H);
     const amount = 0.55 + 0.45 * sky.darkInk;
     const cloud = mixColor(sky.glow, WHITE, 0.55);
     const shade = mixColor(cloud, sky.mid.map((v) => v * 0.72), 0.42);
-    const T = field.size, d = field.data;
-    const layers = [
-      { cells: 3.2, perTile: 16, shift: 0, channel: 0, lo: 0.43, hi: 0.66, color: shade, alpha: amount * 0.35 * 0.75 },
-      { cells: 2.08, perTile: 8, shift: 5, channel: 1, lo: 0.5, hi: 0.72, color: cloud, alpha: amount * 0.55 * 0.92 },
-      { cells: 2.08, perTile: 8, shift: 5, channel: 2, lo: 0, hi: 1, color: sky.glow, alpha: amount * 0.55 * 0.22 },
-    ];
-    for (let y = 0; y < H; y++) {
-      const mask = maskAt(y / H);
-      for (let x = 0; x < W; x++) {
-        let r = 0, gr = 0, b = 0, a = 0;
-        for (const l of layers) {
-          const step = (T / l.perTile) * (l.cells / H);
-          const px = Math.floor((x * step + l.shift * (T / l.perTile))) % T, py = Math.floor(y * step) % T;
-          const v = d[(py * T + px) * 4 + l.channel] / 255;
-          const la = Math.min(1, Math.max(0, (v - l.lo) / (l.hi - l.lo))) * l.alpha;
-          const out_a = la + a * (1 - la);
-          if (out_a > 0) { r = (l.color[0] * la + r * a * (1 - la)) / out_a; gr = (l.color[1] * la + gr * a * (1 - la)) / out_a; b = (l.color[2] * la + b * a * (1 - la)) / out_a; }
-          a = out_a;
-        }
-        const i = (y * W + x) * 4;
-        out.data[i] = r * 255; out.data[i + 1] = gr * 255; out.data[i + 2] = b * 255; out.data[i + 3] = a * mask * 255;
-      }
-    }
-    g.putImageData(out, 0, 0);
+    renderLayer(document.getElementById('clouds-far'), 3.2, 16, 0, [{ channel: 0, lo: 0.43, hi: 0.66, color: shade, alpha: amount * 0.35 * 0.75 }]);
+    renderLayer(document.getElementById('clouds-near'), 2.08, 8, 5, [
+      { channel: 1, lo: 0.5, hi: 0.72, color: cloud, alpha: amount * 0.55 * 0.92 },
+      { channel: 2, lo: 0, hi: 1, color: sky.glow, alpha: amount * 0.55 * 0.22 },
+    ]);
   }
 
   // Stars never sit beside a word, where they read as a stray full stop.
@@ -184,7 +184,7 @@
     canvas.height = innerHeight * ratio;
     const g = canvas.getContext('2d');
     const margin = 26;
-    const quiet = [...document.querySelectorAll('.top, .hero-label, .countdown, .pills, .plain, .stop-button, .glass, .settings-head')]
+    const quiet = [...document.querySelectorAll('.top, .hero-label, .countdown, .pills, .plain, .stop-button, .glass, .page-head, .onb-copy')]
       .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
     let seed = 7;
     const random = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

@@ -1,6 +1,7 @@
 //! The desktop shell: scheduling, tray, adhan and the bridge to the web UI.
 
 mod audio;
+mod hadith;
 mod settings;
 
 use audio::Audio;
@@ -38,6 +39,8 @@ struct Tray {
 struct Shared {
     settings: Mutex<Settings>,
     path: PathBuf,
+    store: Mutex<serde_json::Map<String, serde_json::Value>>,
+    store_path: PathBuf,
     audio: Audio,
     next_sound: AtomicU64,
     /// The sound playing now, if any.
@@ -510,6 +513,111 @@ fn stop_adhan(app: AppHandle) {
     stop_sound(&app);
 }
 
+/// Small saved things from the pages: bookmarks, the last ayah read, tasbeeh counts.
+#[tauri::command]
+fn store_get(shared: State<Shared>, key: String) -> serde_json::Value {
+    shared.store.lock().unwrap().get(&key).cloned().unwrap_or(serde_json::Value::Null)
+}
+
+#[tauri::command]
+fn store_set(shared: State<Shared>, key: String, value: serde_json::Value) {
+    let mut store = shared.store.lock().unwrap();
+    store.insert(key, value);
+    let temporary = shared.store_path.with_extension("json.tmp");
+    let written = serde_json::to_vec(&*store).ok().and_then(|bytes| std::fs::write(&temporary, bytes).ok());
+    if written.is_some() {
+        let _ = std::fs::rename(&temporary, &shared.store_path);
+    }
+}
+
+#[tauri::command]
+fn hadith_books() -> Vec<hadith::BookInfo> {
+    hadith::books()
+}
+
+#[tauri::command]
+fn hadith_chapters(book: String) -> Vec<hadith::Chapter> {
+    hadith::chapters(&book)
+}
+
+#[tauri::command]
+fn hadith_chapter(book: String, chapter: u16) -> Vec<hadith::Hadith> {
+    hadith::load(&book, chapter)
+}
+
+fn from_epoch_day(day: i64) -> Option<Date> {
+    Date::constant(1970, 1, 1).checked_add(day.days()).ok()
+}
+
+#[derive(Serialize)]
+struct MonthDay {
+    hijri: u8,
+    day: i8,
+    month: i8,
+    today: bool,
+}
+
+#[derive(Serialize)]
+struct HijriMonth {
+    year: i32,
+    month: u8,
+    /// How many empty cells come before the first day, in a week that starts on Saturday.
+    lead: i8,
+    days: Vec<MonthDay>,
+}
+
+#[tauri::command]
+fn hijri_month(shared: State<Shared>, year: i32, month: u8) -> Option<HijriMonth> {
+    let (mut year, mut month) = (year, month);
+    if month == 0 {
+        year -= 1;
+        month = 12;
+    } else if month == 13 {
+        year += 1;
+        month = 1;
+    }
+    let (start, length) = hijri::month_start(year, month)?;
+    let today = today_in_zone(&shared.settings.lock().unwrap().options());
+    let first = from_epoch_day(start)?;
+    Some(HijriMonth {
+        year,
+        month,
+        lead: (first.weekday().to_monday_one_offset() + 1) % 7,
+        days: (0..length as i64)
+            .filter_map(|i| from_epoch_day(start + i).map(|d| MonthDay { hijri: i as u8 + 1, day: d.day(), month: d.month(), today: d == today }))
+            .collect(),
+    })
+}
+
+#[derive(Serialize)]
+struct Occasion {
+    key: &'static str,
+    days_left: i64,
+    day: i8,
+    month: i8,
+    year: i16,
+    weekday: i8,
+}
+
+/// The next time each occasion falls, nearest first.
+#[tauri::command]
+fn occasions(shared: State<Shared>) -> Vec<Occasion> {
+    const LIST: [(&str, u8, u8); 6] = [("new_year", 1, 1), ("ashura", 1, 10), ("ramadan", 9, 1), ("eid_fitr", 10, 1), ("arafah", 12, 9), ("eid_adha", 12, 10)];
+    let today = today_in_zone(&shared.settings.lock().unwrap().options());
+    let mut found: Vec<Occasion> = LIST
+        .iter()
+        .filter_map(|&(key, month, day)| {
+            (0..400i64).find_map(|offset| {
+                let date = add_days(today, offset as i32);
+                let h = hijri::from_gregorian(date)?;
+                (h.month == month && h.day == day).then(|| Occasion { key, days_left: offset, day: date.day(), month: date.month(), year: date.year(), weekday: date.weekday().to_monday_one_offset() })
+            })
+        })
+        .collect();
+    found.sort_by_key(|o| o.days_left);
+    found
+}
+
 #[derive(Serialize)]
 struct CardText {
     title: String,
@@ -574,9 +682,14 @@ pub fn run() {
             loaded.autostart = app.autolaunch().is_enabled().unwrap_or(false);
             let finished_handle = handle.clone();
             let audio = Audio::spawn(move |id| sound_finished(&finished_handle, id));
+            let store_path = path.with_file_name("store.json");
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+            let saved = std::fs::read_to_string(&store_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
             app.manage(Shared {
                 settings: Mutex::new(loaded),
                 path,
+                store: Mutex::new(saved),
+                store_path,
                 audio,
                 next_sound: AtomicU64::new(1),
                 playing: Mutex::new(None),
@@ -613,6 +726,13 @@ pub fn run() {
             set_autostart,
             toggle_mute,
             toggle_bell,
+            store_get,
+            store_set,
+            hadith_books,
+            hadith_chapters,
+            hadith_chapter,
+            hijri_month,
+            occasions,
             preview_adhan,
             stop_adhan,
             get_card

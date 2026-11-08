@@ -26,3 +26,4 @@ rodio = { version = "0.23", default-features = false, features = ["playback"] }
 lewton = "0.10"
 ogg = "0.9"
 ropus = "0.12.18"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
