@@ -103,6 +103,8 @@ struct TimeRow {
     key: &'static str,
     clock: String,
     epoch_ms: i64,
+    iqama_clock: Option<String>,
+    iqama_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -126,6 +128,7 @@ struct NextInfo {
     clock: String,
     epoch_ms: i64,
     weekday: i8,
+    iqama_clock: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -136,6 +139,31 @@ struct Snapshot {
     shown: DayInfo,
     tomorrow_fajr_ms: i64,
     playing: bool,
+}
+
+/// When the iqama is, or None for sunrise and for Friday's Dhuhr, which follows the khutba instead.
+fn iqama_at(settings: &Settings, prayer: Prayer, adhan: DateTime) -> Option<DateTime> {
+    let minutes = match prayer {
+        Prayer::Fajr => settings.iqama.fajr,
+        Prayer::Sunrise => return None,
+        Prayer::Dhuhr if adhan.date().weekday() == Weekday::Friday => return None,
+        Prayer::Dhuhr => settings.iqama.dhuhr,
+        Prayer::Asr => settings.iqama.asr,
+        Prayer::Maghrib => settings.iqama.maghrib,
+        Prayer::Isha => settings.iqama.isha,
+    };
+    adhan.checked_add((minutes as i64).minutes()).ok()
+}
+
+fn bell_on(settings: &Settings, prayer: Prayer) -> bool {
+    match prayer {
+        Prayer::Fajr => settings.bells.fajr,
+        Prayer::Sunrise => settings.bells.sunrise,
+        Prayer::Dhuhr => settings.bells.dhuhr,
+        Prayer::Asr => settings.bells.asr,
+        Prayer::Maghrib => settings.bells.maghrib,
+        Prayer::Isha => settings.bells.isha,
+    }
 }
 
 fn day_info(offset: i32, times: &PrayerTimes, settings: &Settings) -> DayInfo {
@@ -153,7 +181,16 @@ fn day_info(offset: i32, times: &PrayerTimes, settings: &Settings) -> DayInfo {
         estimated: !times.has_true_sunrise_and_sunset || !times.twilight_is_astronomical,
         times: SEQUENCE
             .iter()
-            .map(|&p| TimeRow { key: p.key(), clock: clock(times.time_of(p), settings.clock24, arabic), epoch_ms: times.instant_of(p).as_millisecond() })
+            .map(|&p| {
+                let iqama = iqama_at(settings, p, times.time_of(p));
+                TimeRow {
+                    key: p.key(),
+                    clock: clock(times.time_of(p), settings.clock24, arabic),
+                    epoch_ms: times.instant_of(p).as_millisecond(),
+                    iqama_clock: iqama.map(|t| clock(t, settings.clock24, arabic)),
+                    iqama_ms: iqama.and_then(|t| times.zone.to_zoned(t).ok()).map(|z| z.timestamp().as_millisecond()),
+                }
+            })
             .collect(),
     }
 }
@@ -181,6 +218,7 @@ fn snapshot(shared: &Shared, offset: i32) -> Snapshot {
             clock: clock(next.at, settings.clock24, settings.is_arabic()),
             epoch_ms: next.instant.as_millisecond(),
             weekday: next.at.date().weekday().to_monday_one_offset(),
+            iqama_clock: iqama_at(&settings, next.prayer, next.at).map(|t| clock(t, settings.clock24, settings.is_arabic())),
         },
         today: day_info(0, &today, &settings),
         shown: day_info(offset, &shown, &settings),
@@ -297,32 +335,25 @@ fn show_card(app: &AppHandle, title: String) {
 
 fn fire_adhan(app: &AppHandle, prayer: Prayer, day: Date) {
     let settings = app.state::<Shared>().settings.lock().unwrap().clone();
+    if !bell_on(&settings, prayer) {
+        return;
+    }
     let arabic = settings.is_arabic();
     let name = prayer_name(prayer, arabic, day);
     let city = short_city(&settings);
-    let (title, body) = if arabic {
-        (format!("صلاة {name}"), format!("حان الآن وقت صلاة {name} في {city}"))
-    } else {
-        (format!("{name} Prayer"), format!("It is now time for {name} prayer in {city}"))
+    let (title, body) = match (prayer, arabic) {
+        (Prayer::Sunrise, true) => ("شروق الشمس - انتهاء وقت الفجر".to_string(), format!("لقد حان وقت شروق الشمس في {city} وانتهى وقت صلاة الفجر.")),
+        (Prayer::Sunrise, false) => ("Sunrise - Fajr Ended".to_string(), format!("Sunrise time in {city}. Fajr prayer has ended.")),
+        (_, true) => (format!("صلاة {name}"), format!("حان الآن وقت صلاة {name} في {city}")),
+        (_, false) => (format!("{name} Prayer"), format!("It is now time for {name} prayer in {city}")),
     };
     if let Err(error) = app.notification().builder().title(&title).body(&body).show() {
         eprintln!("notification failed: {error}");
     }
-    if !settings.muted {
+    // Sunrise is a reminder that Fajr's time is over, never an adhan.
+    if !settings.muted && prayer != Prayer::Sunrise {
         start_sound(app, prayer.key());
         show_card(app, title);
-    }
-}
-
-/// The next of the five prayers after `cursor`. Sunrise never gets an adhan, as on the phone.
-fn next_adhan(cursor: Timestamp, options: &Options) -> NextEvent {
-    let mut from = cursor;
-    loop {
-        let event = next_event(from, options);
-        if event.prayer != Prayer::Sunrise {
-            return event;
-        }
-        from = event.instant;
     }
 }
 
@@ -345,7 +376,7 @@ fn run_scheduler(app: AppHandle) {
             cursor = now;
         }
         loop {
-            let event = next_adhan(cursor, &options);
+            let event = next_event(cursor, &options);
             if event.instant > now {
                 break;
             }
@@ -450,6 +481,22 @@ fn set_autostart(app: AppHandle, shared: State<Shared>, on: bool) -> bool {
 fn toggle_mute(app: AppHandle, shared: State<Shared>) {
     let muted = shared.settings.lock().unwrap().muted;
     set_muted(&app, !muted);
+}
+
+#[tauri::command]
+fn toggle_bell(app: AppHandle, shared: State<Shared>, prayer: String) {
+    let mut settings = shared.settings.lock().unwrap().clone();
+    let bell = match prayer.as_str() {
+        "Fajr" => &mut settings.bells.fajr,
+        "Sunrise" => &mut settings.bells.sunrise,
+        "Dhuhr" => &mut settings.bells.dhuhr,
+        "Asr" => &mut settings.bells.asr,
+        "Maghrib" => &mut settings.bells.maghrib,
+        "Isha" => &mut settings.bells.isha,
+        _ => return,
+    };
+    *bell = !*bell;
+    store_settings(&app, settings);
 }
 
 #[tauri::command]
@@ -565,6 +612,7 @@ pub fn run() {
             update_settings,
             set_autostart,
             toggle_mute,
+            toggle_bell,
             preview_adhan,
             stop_adhan,
             get_card

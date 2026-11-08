@@ -7,6 +7,7 @@ use std::{fs, io, path::Path};
 pub const VOICES: [&str; 3] = ["ahmad_alnafees", "mishary_alafasy", "saad_alghamdi"];
 pub const DEFAULT_LOUDNESS: u32 = 45;
 const MAX_OFFSET: i32 = 120;
+const MAX_IQAMA: i32 = 90;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,6 +18,41 @@ pub struct Offsets {
     pub asr: i32,
     pub maghrib: i32,
     pub isha: i32,
+}
+
+/// The bell on Home, one per prayer. Off means no notification and no adhan for that prayer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bells {
+    pub fajr: bool,
+    pub sunrise: bool,
+    pub dhuhr: bool,
+    pub asr: bool,
+    pub maghrib: bool,
+    pub isha: bool,
+}
+
+impl Default for Bells {
+    fn default() -> Self {
+        Bells { fajr: true, sunrise: true, dhuhr: true, asr: true, maghrib: true, isha: true }
+    }
+}
+
+/// Minutes between the adhan and the iqama. These are the phone's starting points; mosques differ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IqamaMinutes {
+    pub fajr: i32,
+    pub dhuhr: i32,
+    pub asr: i32,
+    pub maghrib: i32,
+    pub isha: i32,
+}
+
+impl Default for IqamaMinutes {
+    fn default() -> Self {
+        IqamaMinutes { fajr: 25, dhuhr: 20, asr: 20, maghrib: 5, isha: 20 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +68,8 @@ pub struct Settings {
     pub school: String,
     pub high_lat: String,
     pub offsets: Offsets,
+    pub bells: Bells,
+    pub iqama: IqamaMinutes,
     pub voice: String,
     pub full: bool,
     /// Empty for the adhan, or the voice whose "الصلاة خير من النوم" plays at Fajr.
@@ -54,6 +92,8 @@ impl Default for Settings {
             school: "SHAFII".into(),
             high_lat: "AUTOMATIC".into(),
             offsets: Offsets::default(),
+            bells: Bells::default(),
+            iqama: IqamaMinutes::default(),
             voice: VOICES[0].into(),
             full: false,
             fajr_sound: String::new(),
@@ -113,6 +153,9 @@ impl Settings {
             &mut self.offsets.isha,
         ] {
             *value = (*value).clamp(-MAX_OFFSET, MAX_OFFSET);
+        }
+        for value in [&mut self.iqama.fajr, &mut self.iqama.dhuhr, &mut self.iqama.asr, &mut self.iqama.maghrib, &mut self.iqama.isha] {
+            *value = (*value).clamp(0, MAX_IQAMA);
         }
         if !VOICES.contains(&self.voice.as_str()) {
             self.voice = defaults.voice.clone();
