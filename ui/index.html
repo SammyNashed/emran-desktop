@@ -7,69 +7,68 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <canvas id="clouds" aria-hidden="true"></canvas>
   <canvas id="stars" aria-hidden="true"></canvas>
 
   <div class="shell">
-    <nav class="dock glass">
-      <button id="tab-home" class="tab" type="button"><svg class="icon"><use href="#i-home"/></svg><span id="tab-home-label"></span></button>
-      <button id="tab-quran" class="tab" type="button"><svg class="icon"><use href="#i-book"/></svg><span id="tab-quran-label"></span></button>
-      <button id="tab-settings" class="tab" type="button"><svg class="icon"><use href="#i-gear"/></svg><span id="tab-settings-label"></span></button>
-    </nav>
-
     <main class="content">
       <div id="home" class="page">
         <header class="top">
-          <button id="place" class="pill-button" type="button"><svg class="icon"><use href="#i-pin"/></svg><span id="place-name"></span></button>
-          <div class="dates"><div id="hijri"></div><div id="gregorian" class="soft"></div></div>
-          <div class="top-actions">
-            <button id="language" class="pill-button" type="button"></button>
-            <button id="calendar" class="round-button" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="calendar-day" class="badge"></span></button>
-          </div>
+          <button id="place" class="chip" type="button"><svg class="icon"><use href="#i-pin"/></svg><span id="place-name"></span></button>
+          <div id="dates" class="dates"></div>
+          <button id="calendar" class="disc-button" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="calendar-day" class="badge"></span></button>
         </header>
 
-        <div class="home-grid">
-          <section class="hero">
-            <div class="hero-label">
-              <span id="count-label"></span>
-              <button id="bell" class="round-button small" type="button" role="switch"><svg class="icon"><use id="bell-glyph" href="#i-bell"/></svg></button>
-            </div>
-            <div id="countdown" class="countdown" dir="ltr">00:00:00</div>
-            <div class="pills">
-              <div class="next-pill"><b id="next-name"></b><span id="next-time" dir="ltr"></span></div>
-              <div id="extra-pill" class="next-pill quiet"><span id="extra-name"></span><span id="extra-time" dir="ltr"></span></div>
-            </div>
-            <button id="back-next" class="pill-button" type="button" hidden></button>
-            <button id="stop-home" class="stop-button" type="button" hidden></button>
-          </section>
+        <section class="hero">
+          <div class="hero-label">
+            <span id="count-label"></span>
+            <button id="bell" class="bell" type="button" role="switch"><svg class="icon"><use id="bell-glyph" href="#i-bell"/></svg></button>
+          </div>
+          <div id="countdown" class="countdown" dir="ltr">00:00:00</div>
+          <div class="pills">
+            <div class="pill"><b id="next-name"></b><span id="next-time" dir="ltr"></span></div>
+            <div id="extra-pill" class="pill quiet"><b id="extra-name"></b><span id="extra-time" dir="ltr"></span></div>
+          </div>
+          <button id="back-next" class="plain" type="button" hidden></button>
+          <button id="stop-home" class="stop-button" type="button" hidden></button>
+        </section>
 
-          <button id="ayah" class="glass ayah" type="button">
-            <span class="ayah-head"><span id="ayah-label"></span><span id="ayah-ref"></span></span>
-            <span id="ayah-fit" class="ayah-fit"><span id="ayah-text" class="quran" dir="rtl" lang="ar"></span></span>
-            <span id="ayah-more" class="soft ayah-more"></span>
-          </button>
-
+        <div class="stack">
           <section class="glass day">
             <div class="day-head">
-              <button id="prev-day" class="round-button small" type="button"><svg class="icon arrow-start"><use href="#i-back"/></svg></button>
+              <button id="prev-day" class="arrow" type="button"><svg class="icon arrow-start"><use href="#i-back"/></svg></button>
               <button id="day-title" class="day-title" type="button"></button>
-              <button id="next-day" class="round-button small" type="button"><svg class="icon arrow-end"><use href="#i-back"/></svg></button>
+              <button id="next-day" class="arrow" type="button"><svg class="icon arrow-end"><use href="#i-back"/></svg></button>
             </div>
             <div id="times" class="times"></div>
           </section>
 
-          <section id="doors" class="glass doors"></section>
+          <div class="lower">
+            <button id="ayah" class="glass ayah" type="button">
+              <span class="ayah-head"><span class="start"><svg class="icon"><use href="#i-book"/></svg><span id="ayah-label"></span></span><span id="ayah-ref"></span></span>
+              <span id="ayah-fit" class="ayah-fit"><span id="ayah-text" class="quran" dir="rtl" lang="ar"></span></span>
+              <span id="ayah-more" class="soft ayah-more" hidden></span>
+            </button>
+            <section id="doors" class="glass doors"></section>
+          </div>
         </div>
       </div>
 
       <div id="settings" class="page" hidden>
         <header class="settings-head"><h1 id="settings-title"></h1></header>
-        <div class="settings-grid">
+        <div class="settings-scroll">
           <section><h2 id="group-times"></h2><div id="rows-times" class="glass rows"></div></section>
           <section><h2 id="group-adhan"></h2><div id="rows-adhan" class="glass rows"></div></section>
-          <section class="wide"><h2 id="group-general"></h2><div id="rows-general" class="glass rows columns"></div></section>
+          <section><h2 id="group-general"></h2><div id="rows-general" class="glass rows"></div></section>
         </div>
       </div>
     </main>
+
+    <nav class="glass dock">
+      <button id="tab-home" class="tab" type="button"><svg class="icon"><use href="#i-home"/></svg><span id="tab-home-label"></span></button>
+      <button id="tab-quran" class="tab" type="button"><svg class="icon"><use href="#i-book"/></svg><span id="tab-quran-label"></span></button>
+      <button id="tab-settings" class="tab" type="button"><svg class="icon"><use href="#i-gear"/></svg><span id="tab-settings-label"></span></button>
+    </nav>
   </div>
 
   <div id="overlay" class="overlay" hidden>

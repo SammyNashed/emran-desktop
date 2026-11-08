@@ -131,27 +131,31 @@ function todaysAyah() {
   return list[((epochDay % list.length) + list.length) % list.length];
 }
 
-// Picks the largest size at which the whole ayah fits the card, so it is never cut off.
+// Shows the whole ayah when it fits. Otherwise it shrinks a little, then ends on a whole word and says so.
 function fitAyah() {
-  const box = $('ayah-fit'), text = $('ayah-text');
-  if (!box.clientHeight) return;
-  let lo = 18, hi = 76;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) / 2;
-    text.style.fontSize = `${mid}px`;
-    if (text.scrollHeight <= box.clientHeight && text.scrollWidth <= box.clientWidth) lo = mid; else hi = mid;
-  }
-  text.style.fontSize = `${lo}px`;
+  const box = $('ayah-fit'), text = $('ayah-text'), more = $('ayah-more');
+  if (!box.clientHeight || !text.dataset.full) return;
+  more.hidden = true;
+  text.textContent = text.dataset.full;
+  text.style.fontSize = '';
+  const largest = parseFloat(getComputedStyle(text).fontSize);
+  const fits = () => text.scrollHeight <= box.clientHeight + 1;
+  for (let size = largest; !fits() && size > largest * 0.8; size -= 1) text.style.fontSize = `${size - 1}px`;
+  if (fits()) return;
+  more.hidden = false;
+  const words = text.dataset.full.split(' ');
+  while (!fits() && words.length > 3) { words.pop(); text.textContent = words.join(' '); }
 }
 
 function renderAyah() {
   const a = todaysAyah();
+  const arabicText = ar() || !a.tr;
   $('ayah-label').textContent = tr('آية اليوم', 'Ayah of the day');
   $('ayah-ref').textContent = ar() ? `${a.surahAr} : ${a.a}` : `${a.surahEn} ${a.s}:${a.a}`;
-  $('ayah-text').textContent = ar() || !a.tr ? a.text : `“${a.tr}”`;
-  $('ayah-text').classList.toggle('quran', ar() || !a.tr);
-  $('ayah-text').dir = ar() || !a.tr ? 'rtl' : 'ltr';
-  $('ayah-more').textContent = tr('التفسير', 'Explanation');
+  $('ayah-text').dataset.full = arabicText ? a.text : `“${a.tr}”`;
+  $('ayah-text').classList.toggle('quran', arabicText);
+  $('ayah-text').dir = arabicText ? 'rtl' : 'ltr';
+  $('ayah-more').textContent = tr('… اقرأ الآية كاملة ‹', '… Read the full ayah ›');
   $('ayah').setAttribute('aria-label', tr('آية اليوم', 'Ayah of the day'));
   fitAyah();
 }
@@ -193,9 +197,7 @@ function renderDoors() {
 function renderHome() {
   const { next, today, shown, playing } = snap;
   $('place-name').textContent = cityLabel();
-  $('hijri').textContent = hijriLine(today);
-  $('gregorian').textContent = gregorianLine(today);
-  $('language').textContent = ar() ? 'English' : 'العربية';
+  $('dates').textContent = `${hijriLine(today)} · ${gregorianLine(today)}`;
   $('calendar').setAttribute('aria-label', tr('التقويم', 'Calendar'));
   $('calendar-day').textContent = today.day;
   $('tab-home-label').textContent = tr('الرئيسية', 'Home');
@@ -287,6 +289,7 @@ function renderSettings() {
   row(adhan, tr('حدّ الصوت', 'Volume limit'), `${s.loudness}%`, openLoudness);
 
   const general = $('rows-general'); general.replaceChildren();
+  row(general, tr('اللغة', 'Language'), ar() ? 'العربية' : 'English', () => choice(tr('اللغة', 'Language'), [['ar', 'العربية'], ['en', 'English']], s.lang, (v) => save({ lang: v })));
   row(general, tr('صيغة الوقت', 'Time format'), s.clock24 ? tr('24 ساعة', '24-hour') : tr('12 ساعة', '12-hour'), () => choice(tr('صيغة الوقت', 'Time format'), [['24', tr('24 ساعة', '24-hour')], ['12', tr('12 ساعة', '12-hour')]], s.clock24 ? '24' : '12', (v) => save({ clock24: v === '24' })));
   toggleRow(general, tr('التشغيل مع النظام', 'Start with the system'), s.autostart, () => invoke('set_autostart', { on: !s.autostart }).then(refresh));
 }
@@ -299,6 +302,7 @@ function render() {
   if (dialogUpdate) dialogUpdate();
   updateSky();
   tick();
+  EmranSky.drawStars();
 }
 
 function updateSky() {
@@ -446,6 +450,7 @@ function showPage(name) {
   $('tab-home').classList.toggle('active', name === 'home');
   $('tab-settings').classList.toggle('active', name === 'settings');
   if (name === 'settings') renderSettings(); else fitAyah();
+  EmranSky.drawStars();
 }
 
 function stepDay(delta) { offset += delta; refresh(); }
@@ -456,18 +461,16 @@ $('ayah').addEventListener('click', openAyah);
 $('back-next').addEventListener('click', () => { pickedKey = null; offset = 0; refresh(); });
 $('place').addEventListener('click', openLocation);
 $('bell').addEventListener('click', () => invoke('toggle_bell', { prayer: $('bell').dataset.key }));
-$('language').addEventListener('click', () => save({ lang: ar() ? 'en' : 'ar' }));
 $('stop-home').addEventListener('click', () => invoke('stop_adhan'));
 $('prev-day').addEventListener('click', () => stepDay(-1));
 $('next-day').addEventListener('click', () => stepDay(1));
 $('day-title').addEventListener('click', () => { offset = 0; refresh(); });
 $('overlay').addEventListener('click', (e) => { if (e.target === $('overlay')) closeDialog(); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('overlay').hidden) closeDialog(); });
-window.addEventListener('resize', () => { EmranSky.drawStars(); fitAyah(); });
+window.addEventListener('resize', () => { EmranSky.redraw(); EmranSky.drawStars(); fitAyah(); });
 
 (async () => {
   cities = await invoke('get_cities');
-  EmranSky.drawStars();
   await refresh();
   showPage('home');
   await listen('changed', refresh);

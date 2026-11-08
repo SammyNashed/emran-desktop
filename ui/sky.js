@@ -85,35 +85,116 @@
 
   const css = (c, alpha = 1) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')} / ${alpha})`;
 
-  function apply(sky) {
-    const s = document.documentElement.style;
-    s.setProperty('--top', css(sky.top));
-    s.setProperty('--mid', css(sky.mid));
-    s.setProperty('--low', css(sky.low));
-    s.setProperty('--glow', css(sky.glow, 0.3));
-    s.setProperty('--ink', css(sky.ink));
-    s.setProperty('--ink-soft', css(sky.ink, 0.72));
-    s.setProperty('--glass-tint', `rgb(255 255 255 / ${sky.glass})`);
-    s.setProperty('--frost', sky.darkInk > 0.5 ? 'rgb(255 255 255 / .28)' : 'rgb(8 16 40 / .34)');
-    s.setProperty('--stroke', css(sky.ink, 0.16));
-    s.setProperty('--selected', css(sky.ink, 0.16));
-    s.setProperty('--stars', String(sky.stars));
+  const ease = (t) => t * t * (3 - 2 * t);
+  const mixNumber = (a, b, t) => a + (b - a) * t;
+  let lastSky = null;
+
+  function applyBackground(sky) {
+    const stops = [];
+    for (let k = 0; k <= 4; k++) stops.push(`${css(mixColor(sky.top, sky.mid, ease(k / 4)))} ${(55 * k) / 4}%`);
+    for (let k = 1; k <= 4; k++) stops.push(`${css(mixColor(sky.mid, sky.low, ease(k / 4)))} ${55 + (45 * k) / 4}%`);
+    const reach = 1.6;
+    const glow = [];
+    for (let k = 0; k <= 8; k++) {
+      const f = k / 8, d = f * reach;
+      glow.push(`${css(sky.glow, 0.32 * Math.exp(-d * d * 3.2))} ${f * 100}%`);
+    }
+    document.body.style.backgroundImage = `radial-gradient(${innerWidth * 1.15 * reach}px circle at 50% 100%, ${glow.join(', ')}), linear-gradient(180deg, ${stops.join(', ')})`;
   }
 
+  function apply(sky) {
+    lastSky = sky;
+    const s = document.documentElement.style;
+    applyBackground(sky);
+    s.setProperty('--ink', css(sky.ink));
+    s.setProperty('--ink-soft', css(sky.ink, 0.66));
+    // The phone's frost: deep navy by night, soft white by day, with a hairline rim.
+    const n = [10 / 255, 22 / 255, 48 / 255];
+    s.setProperty('--frost', `rgb(${n.map((v) => Math.round(mixNumber(v, 1, sky.darkInk) * 255)).join(' ')} / ${mixNumber(0.4, 0.46, sky.darkInk)})`);
+    s.setProperty('--sheen', css(sky.ink, 0.05));
+    s.setProperty('--stroke', css(sky.ink, 0.12));
+    s.setProperty('--selected', css(sky.ink, 0.14));
+    s.setProperty('--shadow', sky.darkInk > 0.5 ? 'rgb(11 27 51 / .16)' : 'rgb(0 0 0 / .3)');
+    s.setProperty('--stars', String(sky.stars));
+    drawClouds();
+  }
+
+  // Same field image and thresholds as the phone's SkyClouds: R far layer, G near layer, B lit edge.
+  let field = null;
+  const image = new Image();
+  image.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = image.width; c.height = image.height;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(image, 0, 0);
+    field = { size: image.width, data: g.getImageData(0, 0, image.width, image.height).data };
+    drawClouds();
+  };
+  image.src = 'img/sky_clouds.webp';
+
+  const MASK_Y = [0, 0.06, 0.15, 0.24, 0.33, 0.42, 0.92, 0.96, 1];
+  const MASK_A = [0, 0, 0.156, 0.5, 0.844, 1, 1, 0.5, 0];
+  function maskAt(y) {
+    for (let i = 1; i < MASK_Y.length; i++) if (y <= MASK_Y[i]) return mixNumber(MASK_A[i - 1], MASK_A[i], (y - MASK_Y[i - 1]) / (MASK_Y[i] - MASK_Y[i - 1]));
+    return 0;
+  }
+
+  function drawClouds() {
+    if (!field || !lastSky) return;
+    const sky = lastSky;
+    const canvas = document.getElementById('clouds');
+    const W = Math.ceil(innerWidth / 3), H = Math.ceil(innerHeight / 3);
+    canvas.width = W; canvas.height = H;
+    const g = canvas.getContext('2d');
+    const out = g.createImageData(W, H);
+    const amount = 0.55 + 0.45 * sky.darkInk;
+    const cloud = mixColor(sky.glow, WHITE, 0.55);
+    const shade = mixColor(cloud, sky.mid.map((v) => v * 0.72), 0.42);
+    const T = field.size, d = field.data;
+    const layers = [
+      { cells: 3.2, perTile: 16, shift: 0, channel: 0, lo: 0.43, hi: 0.66, color: shade, alpha: amount * 0.35 * 0.75 },
+      { cells: 2.08, perTile: 8, shift: 5, channel: 1, lo: 0.5, hi: 0.72, color: cloud, alpha: amount * 0.55 * 0.92 },
+      { cells: 2.08, perTile: 8, shift: 5, channel: 2, lo: 0, hi: 1, color: sky.glow, alpha: amount * 0.55 * 0.22 },
+    ];
+    for (let y = 0; y < H; y++) {
+      const mask = maskAt(y / H);
+      for (let x = 0; x < W; x++) {
+        let r = 0, gr = 0, b = 0, a = 0;
+        for (const l of layers) {
+          const step = (T / l.perTile) * (l.cells / H);
+          const px = Math.floor((x * step + l.shift * (T / l.perTile))) % T, py = Math.floor(y * step) % T;
+          const v = d[(py * T + px) * 4 + l.channel] / 255;
+          const la = Math.min(1, Math.max(0, (v - l.lo) / (l.hi - l.lo))) * l.alpha;
+          const out_a = la + a * (1 - la);
+          if (out_a > 0) { r = (l.color[0] * la + r * a * (1 - la)) / out_a; gr = (l.color[1] * la + gr * a * (1 - la)) / out_a; b = (l.color[2] * la + b * a * (1 - la)) / out_a; }
+          a = out_a;
+        }
+        const i = (y * W + x) * 4;
+        out.data[i] = r * 255; out.data[i + 1] = gr * 255; out.data[i + 2] = b * 255; out.data[i + 3] = a * mask * 255;
+      }
+    }
+    g.putImageData(out, 0, 0);
+  }
+
+  // Stars never sit beside a word, where they read as a stray full stop.
   function drawStars() {
     const canvas = document.getElementById('stars');
     const ratio = window.devicePixelRatio || 1;
     canvas.width = innerWidth * ratio;
     canvas.height = innerHeight * ratio;
     const g = canvas.getContext('2d');
+    const margin = 26;
+    const quiet = [...document.querySelectorAll('.top, .hero-label, .countdown, .pills, .plain, .stop-button, .glass, .settings-head')]
+      .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
     let seed = 7;
     const random = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-    for (let i = 0; i < 150; i++) {
-      const x = random() * canvas.width, y = random() * 0.66 * canvas.height, r = (0.5 + random() * 1.1) * ratio, a = 0.35 + random() * 0.65;
+    for (let i = 0; i < 96; i++) {
+      const x = random() * innerWidth, y = random() * 0.62 * innerHeight, r = 0.5 + random() * 1.1, a = 0.35 + random() * 0.65;
+      if (quiet.some((q) => x > q.left - margin && x < q.right + margin && y > q.top - margin && y < q.bottom + margin)) continue;
       g.fillStyle = `rgb(255 255 255 / ${a})`;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(x * ratio, y * ratio, r * ratio, 0, Math.PI * 2); g.fill();
     }
   }
 
-  window.EmranSky = { compute, apply, drawStars };
+  window.EmranSky = { compute, apply, drawStars, redraw: () => { if (lastSky) { applyBackground(lastSky); drawClouds(); } } };
 })();
