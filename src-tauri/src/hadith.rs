@@ -166,9 +166,69 @@ pub fn load(book: &str, chapter: u16) -> Vec<Hadith> {
         .collect()
 }
 
+#[derive(Serialize)]
+pub struct Hit {
+    book: &'static str,
+    chapter: u16,
+    number: u32,
+    reference: String,
+    book_ar: &'static str,
+    book_en: &'static str,
+    arabic: String,
+    text: String,
+}
+
+/// Ignores tashkeel and letter forms, so a search finds words however they are spelled.
+fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| !('\u{064B}'..='\u{065F}').contains(c) && *c != '\u{0670}' && !('\u{06D6}'..='\u{06ED}').contains(c))
+        .map(|c| match c {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ى' => 'ي',
+            'ة' => 'ه',
+            other => other.to_lowercase().next().unwrap_or(other),
+        })
+        .collect()
+}
+
+/// A plain number finds that hadith in every book; anything else searches the text.
+pub fn search(query: &str) -> Vec<Hit> {
+    const LIMIT: usize = 80;
+    let query = query.trim();
+    let number: Option<u32> = query.parse().ok();
+    let needle = fold(query);
+    let mut hits = Vec::new();
+    if number.is_none() && needle.chars().count() < 2 {
+        return hits;
+    }
+    for book in &BOOKS {
+        for chapter in header(book).1 {
+            for h in load(book.id, chapter.id) {
+                let found = match number {
+                    Some(n) => h.reference.trim() == n.to_string(),
+                    None => fold(&h.arabic).contains(&needle) || fold(&h.text).contains(&needle),
+                };
+                if found {
+                    hits.push(Hit { book: book.id, chapter: chapter.id, number: h.number, reference: h.reference.clone(), book_ar: book.title_ar, book_en: book.title_en, arabic: h.arabic, text: h.text });
+                    if hits.len() >= LIMIT {
+                        return hits;
+                    }
+                }
+            }
+        }
+    }
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_finds_by_number_and_by_words_without_tashkeel() {
+        assert!(search("1").iter().any(|h| h.book == "bukhari" && h.reference == "1"));
+        assert!(!search("إنما الأعمال بالنيات").is_empty());
+    }
 
     #[test]
     fn every_chapter_of_every_book_decodes_with_the_manifest_totals() {

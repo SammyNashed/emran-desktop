@@ -2,7 +2,9 @@
 
 mod audio;
 mod hadith;
+mod mushaf;
 mod settings;
+mod tajweed;
 
 use audio::Audio;
 use emran_core::cities::CITIES;
@@ -530,9 +532,26 @@ fn store_set(shared: State<Shared>, key: String, value: serde_json::Value) {
     }
 }
 
+#[derive(Serialize)]
+struct MushafPage {
+    svg: String,
+    width: f32,
+}
+
+#[tauri::command]
+async fn mushaf_page(page: u16, width: f32, height: f32, theme: String) -> MushafPage {
+    let image = mushaf::draw(page.clamp(1, 604), width.max(100.0), height.max(100.0), &theme);
+    MushafPage { svg: image.svg, width: image.width }
+}
+
 #[tauri::command]
 fn hadith_books() -> Vec<hadith::BookInfo> {
     hadith::books()
+}
+
+#[tauri::command]
+async fn hadith_search(query: String) -> Vec<hadith::Hit> {
+    hadith::search(&query)
 }
 
 #[tauri::command]
@@ -729,6 +748,8 @@ pub fn run() {
             store_get,
             store_set,
             hadith_books,
+            hadith_search,
+            mushaf_page,
             hadith_chapters,
             hadith_chapter,
             hijri_month,

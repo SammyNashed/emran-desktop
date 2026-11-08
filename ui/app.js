@@ -509,6 +509,7 @@ let current = 'home';
 // Switches pages with a short rise, and slides the sidebar's pill to the new item.
 function go(name) {
   current = name;
+  document.body.classList.remove('reading');
   for (const id of ['home', 'quran', 'adhkar', 'tasbeeh', 'hadith', 'saved', 'calendar', 'settings']) $(id).hidden = id !== name;
   for (const b of $('nav').querySelectorAll('.nav-item')) b.classList.toggle('active', b.dataset.page === name);
   placePill();

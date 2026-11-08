@@ -114,97 +114,76 @@ const Pages = {
     // ---- The reader: your paper Mushaf as an open book, odd page on the right.
     async function pack(s) { return (packs[s] ??= await json(`data/ayah/${s}.json`)); }
 
-    function pageNode(n, flashS, flashA) {
-      const box = el('article', 'm-page');
-      const rows = lines[n];
-      if (!rows) return box;
-      const firstSeg = rows.flat()[0];
-      const headRow = el('div', 'm-top');
-      headRow.append(el('span', '', firstSeg ? tr(`سورة ${data[firstSeg[0] - 1].name}`, data[firstSeg[0] - 1].transliteration) : ''), el('span', '', firstSeg ? tr(`الجزء ${arabicDigits(juzOf(firstSeg[0], firstSeg[1]))}`, `Juz ${juzOf(firstSeg[0], firstSeg[1])}`) : ''));
-      const frame = el('div', 'm-frame');
-      const body = el('div', 'm-lines'); body.dir = 'rtl'; body.lang = 'ar';
-      let lastSurah = 1;
-      rows.forEach((row, i) => {
-        if (!row.length) {
-          let up = i, emptyIndex = 0;
-          while (up > 0 && !rows[up - 1].length) { up -= 1; emptyIndex += 1; }
-          const after = rows.slice(i + 1).flat()[0];
-          const s = after && after[1] === 1 ? after[0] : Math.min(114, lastSurah + 1);
-          if (emptyIndex === 0) {
-            const banner = el('div', 'm-banner'); const art = document.createElement('img'); art.src = 'img/surah_header.png'; art.alt = ''; banner.append(art, el('span', '', `سورة ${data[s - 1].name}`));
-            body.append(banner);
-          } else {
-            body.append(el('div', 'm-line m-bism quran', 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ'));
-          }
-          return;
-        }
-        const line = el('div', 'm-line quran');
-        for (const [s, a, from, to] of row) {
-          lastSurah = s;
-          const words = data[s - 1].verses[a - 1].text.split(' ');
-          const verse = el('span', `verse${flashS === s && flashA === a ? ' flash' : ''}${panel && panel.s === s && panel.a === a ? ' active' : ''}`, words.slice(from, to).join(' '));
-          verse.dataset.s = s; verse.dataset.a = a;
-          if (to >= words.length) verse.append(el('span', 'a-mark', `۝${arabicDigits(a)}`));
-          verse.addEventListener('click', (e) => { e.stopPropagation(); showAyah(s, a); });
-          line.append(verse);
-        }
-        body.append(line);
-      });
-      frame.append(body);
-      box.append(headRow, frame, el('div', 'm-foot', arabicDigits(n)));
-      return box;
-    }
-
-    // Takes the largest size at which every line stays inside the page.
-    function fitBook() {
+    // Rust draws each page as outlines, so the King Fahd font keeps every mark on every system.
+    let drawing = 0;
+    async function drawBook(flashS, flashA) {
       const book = root().querySelector('.m-book');
       if (!book) return;
-      for (const p of book.querySelectorAll('.m-page')) {
-        const body = p.querySelector('.m-lines');
-        if (!body) continue;
-        const h = body.clientHeight, w = body.clientWidth;
-        const n = body.children.length || 15;
-        let size = (h / n) * 0.58;
-        body.style.setProperty('--ls', `${h / n}px`);
-        const fits = (s) => { body.style.setProperty('--fs', `${s}px`); return [...body.querySelectorAll('.m-line')].every((l) => { l.style.textAlignLast = 'auto'; l.style.width = 'max-content'; const ok = l.scrollWidth <= w + 1; l.style.textAlignLast = ''; l.style.width = ''; return ok; }); };
-        while (!fits(size) && size > 10) size -= 0.5;
-      }
-    }
-
-    function drawBook(flashS, flashA) {
+      const token = ++drawing;
       const odd = page % 2 ? page : page - 1;
-      const book = root().querySelector('.m-book');
-      book.replaceChildren(pageNode(odd, flashS, flashA), ...(lines[odd + 1] ? [pageNode(odd + 1, flashS, flashA)] : []));
-      const first = lines[odd]?.flat()[0];
-      const title = root().querySelector('.m-title');
-      if (first && title) title.textContent = ar() ? data[first[0] - 1].name : data[first[0] - 1].transliteration;
-      fitBook();
+      const numbers = odd + 1 <= 604 ? [odd, odd + 1] : [odd];
+      const gap = 18, W = book.clientWidth, H = book.clientHeight;
+      const images = await Promise.all(numbers.map((n) => invoke('mushaf_page', { page: n, width: (W - gap) / 2, height: H, theme })));
+      if (token !== drawing) return;
+      book.replaceChildren(...images.map((image) => { const d = el('div', 'm-page'); d.innerHTML = image.svg; return d; }));
+      const onSpread = [...(lines[odd] ?? []), ...(lines[odd + 1] ?? [])].flat();
+      const shown = onSpread.find((run) => run[0] === last?.s) ?? onSpread[0];
+      const title = root().querySelector('.m-title span');
+      if (shown && title) title.textContent = ar() ? data[shown[0] - 1].name : data[shown[0] - 1].transliteration;
+      if (panel) markBands(panel.s, panel.a, 'on');
+      if (flashS) markBands(flashS, flashA, 'focus');
     }
 
-    function setPage(n) { page = Math.max(1, Math.min(604, n)); closePanel(); drawBook(); const first = lines[page]?.flat()[0]; if (first) save(first[0], first[1]); }
+    function markBands(s, a, cls) {
+      root().querySelectorAll(`.band.${cls}`).forEach((r) => r.classList.remove(cls));
+      if (s) root().querySelectorAll(`.band[data-s="${s}"][data-a="${a}"]`).forEach((r) => r.classList.add(cls));
+    }
+
+    function setPage(n) { page = Math.max(1, Math.min(603, n)); closePanel(); drawBook(); const first = lines[page]?.flat()[0]; if (first) save(first[0], first[1]); }
     function save(s, a) { last = { s, a }; Store.set('lastRead', last); }
 
     function reader() {
       const r = root();
+      document.body.classList.add('reading');
       r.replaceChildren();
       const shell = el('div', `m-shell theme-${theme}`);
       const top = el('header', 'm-bar');
-      const back = el('button', 'm-tool'); back.type = 'button'; back.innerHTML = '<svg class="icon back-arrow"><use href="#i-back"/></svg>'; back.setAttribute('aria-label', tr('رجوع', 'Back')); back.addEventListener('click', () => { closePanel(); home(); });
-      const title = button('m-title quran', '', surahPicker);
+      const back = el('button', 'm-tool'); back.type = 'button'; back.innerHTML = '<svg class="icon back-arrow"><use href="#i-back"/></svg>'; back.setAttribute('aria-label', tr('رجوع', 'Back')); back.addEventListener('click', () => { closePanel(); document.body.classList.remove('reading'); home(); });
+      const title = el('button', 'm-title'); title.type = 'button'; title.innerHTML = '<span></span><svg class="icon caret" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5z"/></svg>'; title.addEventListener('click', surahPicker);
       const tools = el('div', 'm-tools');
-      for (const key of Object.keys(THEMES)) tools.append(button(`m-theme${key === theme ? ' on' : ''}`, THEMES[key][ar() ? 0 : 1], () => { theme = key; Store.set('quranTheme', key); const f = lines[page]?.flat()[0]; reader(); drawBook(); }));
+      const display = el('button', 'm-tool'); display.type = 'button'; display.innerHTML = ICON('i-tune'); display.setAttribute('aria-label', tr('العرض', 'Display')); display.addEventListener('click', displayDialog);
       const mark = el('button', 'm-tool'); mark.type = 'button'; mark.innerHTML = ICON('i-saved-line'); mark.setAttribute('aria-label', tr('علامة', 'Bookmark')); mark.addEventListener('click', markDialog);
-      tools.append(mark);
+      tools.append(display, mark);
       top.append(back, title, tools);
       const stage = el('div', 'm-stage');
-      const prev = el('button', 'm-arrow'); prev.type = 'button'; prev.innerHTML = '<svg class="icon"><use href="#i-back"/></svg>'; prev.addEventListener('click', () => setPage((page % 2 ? page : page - 1) - 2));
-      const next = el('button', 'm-arrow flip-x'); next.type = 'button'; next.innerHTML = '<svg class="icon"><use href="#i-back"/></svg>'; next.addEventListener('click', () => setPage((page % 2 ? page : page - 1) + 2));
+      const odd = () => (page % 2 ? page : page - 1);
+      const prev = el('button', 'm-arrow'); prev.type = 'button'; prev.innerHTML = '<svg class="icon"><use href="#i-back"/></svg>'; prev.setAttribute('aria-label', tr('الصفحة السابقة', 'Previous page')); prev.addEventListener('click', () => setPage(odd() - 2));
+      const next = el('button', 'm-arrow flip-x'); next.type = 'button'; next.innerHTML = '<svg class="icon"><use href="#i-back"/></svg>'; next.setAttribute('aria-label', tr('الصفحة التالية', 'Next page')); next.addEventListener('click', () => setPage(odd() + 2));
       const book = el('div', 'm-book');
-      book.addEventListener('click', closePanel);
+      book.addEventListener('click', (e) => { const hit = e.target.closest('.hit'); if (hit) { e.stopPropagation(); showAyah(+hit.dataset.s, +hit.dataset.a); } else closePanel(); });
+      book.addEventListener('mouseover', (e) => { const hit = e.target.closest('.hit'); if (hit) markBands(hit.dataset.s, hit.dataset.a, 'hover'); });
+      book.addEventListener('mouseleave', () => markBands(null, null, 'hover'));
+      let wheelAt = 0;
+      book.addEventListener('wheel', (e) => { const t = Date.now(); if (t - wheelAt < 320 || Math.abs(e.deltaY) < 1) return; wheelAt = t; setPage(odd() + (e.deltaY > 0 ? 2 : -2)); }, { passive: true });
       stage.append(prev, book, next);
-      shell.append(top, stage, el('aside', 'glass pane side-panel m-panel'));
-      shell.querySelector('.m-panel').hidden = true;
+      const side = el('aside', 'glass pane side-panel m-panel');
+      side.hidden = true;
+      shell.append(top, stage, side);
       r.append(shell);
+    }
+
+    const TAJWEED = [['#C62828', '#EF9A9A', 'المد', 'Madd'], ['#2E7D32', '#A5D6A7', 'الغنة', 'Ghunnah'], ['#6A1B9A', '#CE93D8', 'الإخفاء', 'Ikhfāʼ'], ['#EF6C00', '#FFCC80', 'إدغام بغنة', 'Idghām with ghunnah'], ['#8D6E63', '#BCAAA4', 'إدغام بغير غنة', 'Idghām without ghunnah'], ['#AD1457', '#F48FB1', 'الإقلاب', 'Iqlāb'], ['#0277BD', '#81D4FA', 'الإظهار', 'Iẓhār'], ['#7B1FA2', '#E1BEE7', 'إخفاء شفوي', 'Ikhfāʼ shafawī'], ['#00838F', '#80DEEA', 'إدغام شفوي', 'Idghām shafawī'], ['#1565C0', '#90CAF9', 'القلقلة', 'Qalqalah']];
+
+    function displayDialog() {
+      showDialog((d) => {
+        d.append(el('h3', '', tr('العرض', 'Display')));
+        const seg = el('div', 'segmented');
+        for (const key of Object.keys(THEMES)) seg.append(button(key === theme ? 'on' : '', THEMES[key][ar() ? 0 : 1], () => { theme = key; Store.set('quranTheme', key); const s = root().querySelector('.m-shell'); s.className = `m-shell theme-${theme}`; drawBook(); dialogUpdate(); }));
+        d.append(seg, el('h4', 'soft', tr('ألوان التجويد', 'Tajweed colours')));
+        const key_ = el('div', 'tajweed-key');
+        TAJWEED.forEach(([light, dark, a, e]) => { const r = el('div', 'key-row'); const c = el('span', 'key-dot'); c.style.background = theme === 'day' ? light : dark; r.append(c, el('span', '', ar() ? a : e)); key_.append(r); });
+        d.append(key_, soundFooter());
+      });
     }
 
     function surahPicker() {
@@ -244,13 +223,12 @@ const Pages = {
       save(s, a);
     }
 
-    function closePanel() { panel = null; const p = root().querySelector('.m-panel'); if (p) p.hidden = true; root().querySelectorAll('.verse.active').forEach((v) => v.classList.remove('active')); }
+    function closePanel() { panel = null; const p = root().querySelector('.m-panel'); if (p) p.hidden = true; markBands(null, null, 'on'); }
 
     async function showAyah(s, a) {
       panel = { s, a };
       save(s, a);
-      root().querySelectorAll('.verse.active').forEach((v) => v.classList.remove('active'));
-      root().querySelectorAll(`.verse[data-s="${s}"][data-a="${a}"]`).forEach((v) => v.classList.add('active'));
+      markBands(s, a, 'on');
       const c = data[s - 1], p = root().querySelector('.m-panel'), info = await pack(s);
       p.hidden = false; p.replaceChildren();
       const head = el('div', 'panel-head');
@@ -265,7 +243,8 @@ const Pages = {
       p.append(head, body);
     }
 
-    window.addEventListener('resize', () => { if (current === 'quran') fitBook(); });
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => { if (current === 'quran' && root().querySelector('.m-book')) { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => drawBook(), 120); } });
     window.addEventListener('keydown', (e) => {
       if (current !== 'quran' || !root().querySelector('.m-book') || !$('overlay').hidden || e.target.tagName === 'INPUT') return;
       const odd = page % 2 ? page : page - 1;
@@ -273,7 +252,7 @@ const Pages = {
       if (e.key === forward) setPage(odd + 2); else if (e.key === backward) setPage(odd - 2); else if (e.key === 'Escape') closePanel();
     });
 
-    return { show: () => { if (!built) home(); }, open, refresh: () => { if (built) { if (root().querySelector('.m-book')) { reader(); drawBook(); } else home(); } } };
+    return { show: () => { if (!built) home(); else if (!root().querySelector('.m-book')) home(); else document.body.classList.add('reading'); }, open, pageInfo: async (s, a) => { await load(); const p = pageOf(s, a); return { page: p, juz: juzOf(s, a), name: data[s - 1].name, en: data[s - 1].transliteration }; }, removeMark: async (s) => { await load(); marks = marks.filter((m) => m.s !== s); await Store.set('marks', marks); }, refresh: () => { if (built) { if (root().querySelector('.m-book')) { reader(); drawBook(); } else home(); } } };
   })(),
 
   // ------------------------------------------------------------------ Adhkar
@@ -560,132 +539,234 @@ const Pages = {
 
   // ------------------------------------------------------------------ Hadith
   hadith: (() => {
-    let books = null, book = null, chapters = [], chapter = null;
+    let books = null, view = { kind: 'library' }, term = '', searchTimer = 0;
+    const root = () => $('hadith');
     const t = (x) => (ar() ? x.title_ar || x.title_en : x.title_en || x.title_ar);
+    const count = (n) => (ar() ? `${n} حديث` : `${n.toLocaleString('en-US')} hadith`);
+    const back = (to) => { const b = el('button', 'm-tool glassy'); b.type = 'button'; b.innerHTML = '<svg class="icon back-arrow"><use href="#i-back"/></svg>'; b.setAttribute('aria-label', tr('رجوع', 'Back')); b.addEventListener('click', to); return b; };
+    const head = (title, sub, to) => { const h = el('header', 'page-head row-head'); if (to) h.append(back(to)); const box = el('div', ''); box.append(el('h1', '', title)); if (sub) box.append(el('span', 'soft', sub)); h.append(box); return h; };
+    const enter = () => { root().classList.remove('enter'); void root().offsetWidth; root().classList.add('enter'); };
 
-    async function build() {
-      books = await invoke('hadith_books');
-      await Saved.load();
-      $('hadith').innerHTML = '<div class="split two"><aside class="glass pane list-pane"><div id="h-list" class="list"></div></aside><section id="h-page" class="reader"></section></div>';
-      await openBook('bukhari');
+    async function draw() {
+      if (!books) { books = await invoke('hadith_books'); await Saved.load(); }
+      if (view.kind === 'library') await library();
+      else if (view.kind === 'book') await book();
+      else if (view.kind === 'chapter') await chapter();
+      else searchPage();
+      enter();
     }
 
-    function listBooks() {
-      const box = $('h-list');
-      box.replaceChildren(el('div', 'list-group', tr('الكتب', 'Books')), ...books.map((b) => button(`choice${book?.id === b.id ? ' selected' : ''}`, t(b), () => openBook(b.id))));
-      box.append(el('div', 'list-group', tr('الأبواب', 'Chapters')), ...chapters.map((c) => button(`choice small${chapter?.id === c.id ? ' selected' : ''}`, t(c) || `${c.id}`, () => openChapter(c))));
-    }
+    function chip(icon, label, click) { const b = el('button', 'glass h-chip'); b.type = 'button'; b.innerHTML = ICON(icon); b.append(el('span', '', label)); b.addEventListener('click', click); return b; }
 
-    async function openBook(id, chapterId) {
-      if (!books) await build();
-      book = books.find((b) => b.id === id);
-      chapters = await invoke('hadith_chapters', { book: id });
-      await openChapter(chapters.find((c) => c.id === chapterId) ?? chapters[0]);
-    }
-
-    async function openChapter(c, number) {
-      chapter = c;
-      listBooks();
-      const list = await invoke('hadith_chapter', { book: book.id, chapter: c.id });
-      const page = $('h-page');
-      const head = el('header', 'reader-head');
-      const title = el('div', 'reader-title'); title.append(el('h1', '', t(c)), el('span', 'soft', t(book)));
-      head.append(title);
-      const scroller = el('div', 'cards');
-      for (const h of list) {
-        const card = el('article', 'glass dhikr-card'); card.dataset.n = h.number;
-        if (h.arabic) { const a = el('p', 'hadith-text', h.arabic); a.dir = 'rtl'; a.lang = 'ar'; if (ar() || !h.text) card.append(a); else card.append(a); }
-        if (!ar() && h.text) card.append(el('p', 'translation', h.narrator ? `${h.narrator} ${h.text}` : h.text));
-        const foot = el('div', 'dhikr-foot');
-        const grade = h.grade ? ` · ${h.grade}` : '';
-        foot.append(el('span', 'soft source', `${t(book)} ${h.number}${grade}`), saveButton({ id: `hadith:${book.id}:${c.id}:${h.number}`, type: 'hadith', book: book.id, chapter: c.id, n: h.number, title: t(book), text: h.arabic || h.text }));
-        card.append(foot);
-        scroller.append(card);
+    async function library() {
+      const last = await Store.get('hadithLast');
+      const lastBook = last && books.find((b) => b.id === last.book);
+      const grid = el('div', 'h-grid');
+      for (const b of books) {
+        const card = el('button', 'glass h-book'); card.type = 'button';
+        card.innerHTML = ICON('i-book');
+        card.append(el('b', ar() ? 'quran' : '', t(b)), el('span', 'soft', count(b.hadiths)));
+        card.addEventListener('click', () => { view = { kind: 'book', id: b.id }; draw(); });
+        grid.append(card);
       }
-      page.replaceChildren(head, scroller);
-      if (number) scroller.querySelector(`[data-n="${number}"]`)?.scrollIntoView({ block: 'center' });
-      else scroller.scrollTop = 0;
+      const chips = el('div', 'h-chips');
+      chips.append(chip('i-search', tr('ابحث، أو اكتب رقم الحديث', 'Search, or type a hadith number'), () => { view = { kind: 'search' }; draw(); }));
+      if (lastBook) chips.append(chip('i-play', `${tr('تابع القراءة · ', 'Continue · ')}${t(lastBook)}`, () => { view = { kind: 'chapter', id: last.book, chapter: last.chapter }; draw(); }));
+      chips.append(chip('i-saved', tr('المحفوظات', 'Saved'), () => go('saved')));
+      const note = el('p', 'soft h-note', tr('الأحاديث الصحيحة فقط: البخاري ومسلم، ومن السنن ما صحّحه الألباني ولم يضعّفه أحد من العلماء المذكورين في مصادرنا. بعض الأحاديث بلا رقم حتى نتأكد منه.', 'Authentic hadith only: al-Bukhari and Muslim, and from the Sunan what al-Albani graded authentic and no scholar in our sources weakened. Some hadith have no number until we can confirm one.'));
+      root().replaceChildren(head(tr('الأحاديث', 'Hadith')), chips, note, el('div', 'a-section-label', tr('جاهزة للقراءة', 'READY TO READ')), grid);
     }
 
-    return { show: () => { if (!books) build(); }, openBook: async (id, ch, number) => { if (!books) await build(); book = books.find((b) => b.id === id); chapters = await invoke('hadith_chapters', { book: id }); await openChapter(chapters.find((c) => c.id === ch), number); }, refresh: () => { if (books && chapter) openChapter(chapter); } };
+    async function book() {
+      const b = books.find((x) => x.id === view.id);
+      const chapters = await invoke('hadith_chapters', { book: view.id });
+      const grid = el('div', 'h-chapters');
+      chapters.forEach((c, i) => {
+        const r = el('button', 'glass q-row'); r.type = 'button';
+        r.style.setProperty('--i', Math.min(i, 8));
+        const names = el('span', 'q-names'); names.append(el('b', '', t(c) || `${c.id}`), el('span', 'soft', count(c.count)));
+        r.append(el('span', 'q-num', String(i + 1)), names);
+        r.addEventListener('click', () => { view = { kind: 'chapter', id: view.id, chapter: c.id }; draw(); });
+        grid.append(r);
+      });
+      root().replaceChildren(head(t(b), count(b.hadiths), () => { view = { kind: 'library' }; draw(); }), grid);
+    }
+
+    async function chapter() {
+      const b = books.find((x) => x.id === view.id);
+      const chapters = await invoke('hadith_chapters', { book: view.id });
+      const c = chapters.find((x) => x.id === view.chapter) ?? chapters[0];
+      Store.set('hadithLast', { book: view.id, chapter: c.id });
+      const list = await invoke('hadith_chapter', { book: view.id, chapter: c.id });
+      const cards = el('div', 'cards');
+      list.forEach((h, i) => {
+        const card = el('article', 'glass h-card'); card.dataset.n = h.number; card.style.setProperty('--i', Math.min(i, 8));
+        const top = el('div', 'h-card-top');
+        top.append(el('b', 'h-ref', `#${h.reference || h.number}`), el('span', 'soft', h.grade), saveButton({ id: `hadith:${b.id}:${c.id}:${h.number}`, type: 'hadith', book: b.id, chapter: c.id, n: h.number, ref: h.reference, title: t(b), text: h.arabic || h.text }));
+        card.append(top);
+        if (ar() || !h.text) { const a = el('p', 'quran h-arabic', h.arabic); a.dir = 'rtl'; a.lang = 'ar'; card.append(a); }
+        if (!ar() && h.text) { if (h.narrator) card.append(el('p', 'soft h-narrator', h.narrator)); card.append(el('p', 'h-english', h.text)); }
+        card.append(el('p', 'soft h-source', `${t(b)} · ${t(c)}`));
+        cards.append(card);
+      });
+      root().replaceChildren(head(t(c), t(b), () => { view = { kind: 'book', id: view.id }; draw(); }), cards);
+      if (view.focus) { const hit = cards.querySelector(`[data-n="${view.focus}"]`); hit?.scrollIntoView({ block: 'center' }); hit?.classList.add('flash'); view.focus = null; }
+    }
+
+    function searchPage() {
+      const input = document.createElement('input');
+      input.type = 'text'; input.className = 'glass q-search'; input.placeholder = tr('بحث', 'Search'); input.value = term;
+      const status = el('p', 'soft h-note', '');
+      const results = el('div', 'cards');
+      const run = async () => {
+        const q = input.value.trim();
+        term = q;
+        if (q.length < 2 && !/^\d+$/.test(q)) { results.replaceChildren(); status.textContent = q ? tr('اكتب حرفين على الأقل', 'Type at least two letters.') : ''; return; }
+        status.textContent = tr('جارٍ البحث…', 'Searching…');
+        const hits = await invoke('hadith_search', { query: q });
+        if (term !== q) return;
+        status.textContent = hits.length ? '' : tr('لا نتائج في الأحاديث', 'No results in hadith.');
+        results.replaceChildren(...hits.map((h) => {
+          const card = el('button', 'glass h-result'); card.type = 'button';
+          card.append(el('b', '', `${ar() ? h.book_ar : h.book_en} · #${h.reference || h.number}`));
+          const body = el('span', ar() ? 'quran' : '', ar() ? h.arabic : (h.text || h.arabic));
+          body.dir = ar() ? 'rtl' : 'auto';
+          card.append(body);
+          card.addEventListener('click', () => { view = { kind: 'chapter', id: h.book, chapter: h.chapter, focus: h.number }; draw(); });
+          return card;
+        }));
+      };
+      input.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(run, 260); });
+      root().replaceChildren(head(tr('بحث', 'Search'), null, () => { view = { kind: 'library' }; draw(); }), input, status, results);
+      input.focus({ preventScroll: true });
+      if (term) run();
+    }
+
+    return { show: () => draw(), openBook: async (id, chapterId, number) => { view = { kind: 'chapter', id, chapter: chapterId, focus: number }; await draw(); }, refresh: () => { if (books && current === 'hadith') draw(); } };
   })(),
 
   // ------------------------------------------------------------------ Saved
   saved: (() => {
-    let filter = 'all';
+    let tab = 'quran';
+    const removeButton = (click) => { const b = el('button', 'save on'); b.type = 'button'; b.innerHTML = ICON('i-saved'); b.setAttribute('aria-label', tr('إزالة', 'Remove')); b.addEventListener('click', (e) => { e.stopPropagation(); click(); }); return b; };
+
     async function draw() {
       await Saved.load();
       const page = $('saved');
-      const head = el('header', 'page-head'); head.append(el('h1', '', tr('المحفوظات', 'Saved')));
-      const tabs = el('div', 'segmented narrow');
-      for (const [key, text] of [['all', tr('الكل', 'All')], ['ayah', tr('الآيات', 'Ayat')], ['hadith', tr('الأحاديث', 'Hadith')], ['dhikr', tr('الأذكار', 'Adhkar')]]) tabs.append(button(filter === key ? 'on' : '', text, () => { filter = key; draw(); }));
-      const items = Saved.all().filter((i) => filter === 'all' || i.type === filter);
+      const seg = el('div', 'segmented narrow');
+      seg.append(button(tab === 'quran' ? 'on' : '', tr('القرآن', "Qur'an"), () => { tab = 'quran'; draw(); }), button(tab === 'other' ? 'on' : '', tr('الأذكار والأحاديث', 'Adhkar & Hadith'), () => { tab = 'other'; draw(); }));
       const list = el('div', 'cards');
-      if (!items.length) list.append(el('div', 'empty soft', tr('لا شيء محفوظ بعد', 'Nothing saved yet')));
-      for (const item of items) {
-        const card = el('button', 'glass saved-card'); card.type = 'button';
+      const section = (text) => list.append(el('div', 'a-section-label', text));
+      const open = (item) => {
+        if (item.type === 'ayah') { go('quran'); Pages.quran.open(item.s, item.a); }
+        else if (item.type === 'hadith') { go('hadith'); Pages.hadith.openBook(item.book, item.chapter, item.n); }
+        else { go('adhkar'); Pages.adhkar.openFolder(item.folder); }
+      };
+      const card = (item, source) => {
+        const c = el('div', 'glass saved-card'); c.setAttribute('role', 'button'); c.tabIndex = 0;
+        const body = el('div', 'saved-body');
         const text = el('span', 'quran saved-text', item.text); text.dir = 'rtl'; text.lang = 'ar';
-        const source = item.type === 'ayah' ? `${tr('سورة', 'Surah')} ${item.s} : ${item.a}` : item.type === 'hadith' ? `${item.title} ${item.n}` : item.title;
-        card.append(text, el('span', 'soft source', source));
-        card.addEventListener('click', () => {
-          if (item.type === 'ayah') { go('quran'); Pages.quran.open(item.s, item.a); }
-          else if (item.type === 'hadith') { go('hadith'); Pages.hadith.openBook(item.book, item.chapter, item.n); }
-          else { go('adhkar'); Pages.adhkar.openFolder(item.folder); }
-        });
-        list.append(card);
+        body.append(text, el('span', 'soft source', source));
+        c.append(body, removeButton(async () => { await Saved.toggle(item); draw(); }));
+        c.addEventListener('click', () => open(item));
+        return c;
+      };
+      if (tab === 'quran') {
+        const marks = (await Store.get('marks')) ?? [];
+        const ayat = Saved.all().filter((i) => i.type === 'ayah');
+        if (!marks.length && !ayat.length) list.append(el('div', 'empty soft', tr('لا علامات بعد. في المصحف، اضغط على أي آية أو على رمز العلامة في الأعلى.', 'No bookmarks yet. In the Mushaf, click any ayah or the bookmark at the top.')));
+        if (marks.length) {
+          section(tr('حيث توقفت', 'Where you stopped'));
+          for (const m of marks) {
+            const info = await Pages.quran.pageInfo(m.s, m.a);
+            const r = el('div', 'glass saved-card'); r.setAttribute('role', 'button'); r.tabIndex = 0;
+            const body = el('div', 'saved-body');
+            body.append(el('b', 'saved-title', ar() ? `سورة ${info.name} · الآية ${m.a}` : `${info.en} · Ayah ${m.a}`), el('span', 'soft source', ar() ? `الصفحة ${info.page} · الجزء ${info.juz}` : `Page ${info.page} · Juz ${info.juz}`));
+            r.append(body, removeButton(async () => { await Pages.quran.removeMark(m.s); draw(); }));
+            r.addEventListener('click', () => open({ type: 'ayah', s: m.s, a: m.a }));
+            list.append(r);
+          }
+        }
+        if (ayat.length) {
+          section(tr('الآيات', 'Ayat'));
+          for (const item of ayat) { const info = await Pages.quran.pageInfo(item.s, item.a); list.append(card(item, ar() ? `سورة ${info.name} · الآية ${item.a}` : `${info.en} ${item.s}:${item.a}`)); }
+        }
+      } else {
+        const dhikr = Saved.all().filter((i) => i.type === 'dhikr'), hadith = Saved.all().filter((i) => i.type === 'hadith');
+        if (!dhikr.length && !hadith.length) list.append(el('div', 'empty soft', tr('لا محفوظات بعد. اضغط رمز العلامة على أي ذكر أو حديث.', 'Nothing saved yet. Click the bookmark on any dhikr or hadith.')));
+        if (dhikr.length) { section(tr('الأذكار', 'Adhkar')); dhikr.forEach((i) => list.append(card(i, i.title))); }
+        if (hadith.length) { section(tr('الأحاديث', 'Hadith')); hadith.forEach((i) => list.append(card(i, i.ref ? `${i.title} · #${i.ref}` : i.title))); }
       }
-      page.replaceChildren(head, tabs, list);
+      const head = el('header', 'page-head'); head.append(el('h1', '', tr('المحفوظات', 'Saved')));
+      page.replaceChildren(head, seg, list);
+      page.classList.remove('enter'); void page.offsetWidth; page.classList.add('enter');
     }
     return { show: draw, refresh: () => { if (current === 'saved') draw(); } };
   })(),
 
   // ------------------------------------------------------------------ Calendar
   calendar: (() => {
-    let year = null, month = null;
+    let year = null, month = null, hijriLead = null;
     const NAMES = { new_year: ['رأس السنة الهجرية', 'Islamic New Year'], ashura: ['يوم عاشوراء', 'Ashura'], ramadan: ['بداية رمضان', 'Start of Ramadan'], eid_fitr: ['عيد الفطر', 'Eid al-Fitr'], arafah: ['يوم عرفة', 'Day of Arafah'], eid_adha: ['عيد الأضحى', 'Eid al-Adha'] };
-    const DAYS = { ar: ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'], en: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'] };
+    const WEEK = { ar: ['سبت', 'أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة'], en: ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'] };
 
     async function draw() {
-      if (year === null) { year = snap.today.hijri_year; month = snap.today.hijri_month; }
+      if (hijriLead === null) hijriLead = (await Store.get('calendarHijri')) === true;
+      const t = snap.today;
+      if (year === null) { year = t.hijri_year; month = t.hijri_month; }
       const data = await invoke('hijri_month', { year, month });
       if (!data) return;
       year = data.year; month = data.month;
       const occasions = await invoke('occasions');
-      const page = $('calendar');
-      const head = el('header', 'page-head'); head.append(el('h1', '', tr('التقويم', 'Calendar')));
-      const layout = el('div', 'calendar-layout');
+      const gregYear = `${MONTHS[lang()][t.month - 1]} ${t.year}`;
+      const hijriLong = `${t.hijri_day} ${HIJRI[lang()][t.hijri_month - 1]} ${t.hijri_year}`;
+      const hijriMonth = `${HIJRI[lang()][t.hijri_month - 1]} ${t.hijri_year}`;
+      const gregLong = `${t.day} ${gregYear}`;
+
+      const head = el('header', 'page-head row-head');
+      const box = el('div', ''); box.append(el('h1', '', tr('التقويم', 'Calendar')), el('span', 'soft', tr('أم القرى · قد يختلف يوماً', 'Umm al-Qura · ±1 day')));
+      const sw = el('div', 'segmented cal-switch');
+      sw.append(button(hijriLead ? '' : 'on', tr('ميلادي', 'Greg.'), () => { hijriLead = false; Store.set('calendarHijri', false); draw(); }), button(hijriLead ? 'on' : '', tr('هجري', 'Hijri'), () => { hijriLead = true; Store.set('calendarHijri', true); draw(); }));
+      head.append(box, sw);
+
+      const today = el('section', 'glass cal-today');
+      const tl = el('div', 'cal-today-text');
+      tl.append(el('b', '', WEEKDAYS[lang()][t.weekday - 1]), el('span', '', hijriLead ? hijriMonth : gregYear), el('span', 'soft', hijriLead ? gregLong : hijriLong));
+      today.append(el('span', 'cal-big', String(hijriLead ? t.hijri_day : t.day)), tl);
+
+      const coming = el('section', 'glass cal-coming');
+      const row = (title, foot, big, unit) => { const r = el('div', 'ramadan-row'); const left = el('div', ''); left.append(el('b', '', title), el('span', 'soft', foot)); const right = el('div', 'ramadan-num'); right.append(el('b', '', big), el('span', 'soft', unit)); r.append(left, right); return r; };
+      const eid = occasions.find((o) => o.key === 'eid_fitr');
+      if (t.hijri_month === 9) coming.append(row(tr('أنت في شهر رمضان', 'You are in Ramadan'), `${tr('باقي للعيد ', 'Eid in ')}${eid?.days_left ?? ''}${tr(' يوم', ' days')}`, String(t.hijri_day), tr('من رمضان', 'of Ramadan')));
+      else { const r = occasions.find((o) => o.key === 'ramadan'); coming.append(row(tr('باقي لرمضان', 'Until Ramadan'), `${WEEKDAYS[lang()][r.weekday - 1]} ${r.day} ${MONTHS[lang()][r.month - 1]} ${r.year}`, String(r.days_left), tr('يوم', 'days'))); }
+      for (const o of occasions.filter((x) => x.key !== 'ramadan' && !(t.hijri_month === 9 && x.key === 'eid_fitr')).slice(0, 2)) {
+        const r = el('div', 'occasion'); r.append(el('b', '', NAMES[o.key][ar() ? 0 : 1]), el('span', 'soft', o.days_left === 0 ? tr('اليوم', 'Today') : `${tr('بعد ', 'In ')}${o.days_left}${tr(' يوم', ' days')}`));
+        coming.append(r);
+      }
+
       const grid = el('section', 'glass cal');
       const top = el('div', 'day-head');
-      const prev = button('arrow', '', () => { month -= 1; draw(); }); prev.innerHTML = '<svg class="icon arrow-start"><use href="#i-back"/></svg>';
-      const next = button('arrow', '', () => { month += 1; draw(); }); next.innerHTML = '<svg class="icon arrow-end"><use href="#i-back"/></svg>';
-      top.append(prev, el('div', 'cal-title', `${HIJRI[lang()][month - 1]} ${year}`), next);
+      const prev = button('arrow', '', () => { month -= 1; draw(); }); prev.innerHTML = '<svg class="icon arrow-start"><use href="#i-back"/></svg>'; prev.setAttribute('aria-label', tr('الشهر السابق', 'Previous month'));
+      const next = button('arrow', '', () => { month += 1; draw(); }); next.innerHTML = '<svg class="icon arrow-end"><use href="#i-back"/></svg>'; next.setAttribute('aria-label', tr('الشهر التالي', 'Next month'));
+      const months = [...new Set(data.days.map((d) => d.month))];
+      const range = `${MONTHS[lang()][months[0] - 1]}${months[1] ? ` – ${MONTHS[lang()][months[months.length - 1] - 1]}` : ''}`;
+      const titleBox = el('div', 'cal-title'); titleBox.append(el('b', '', `${HIJRI[lang()][month - 1]} ${year}`), el('span', 'soft', range));
+      top.append(prev, titleBox, next);
       const cells = el('div', 'cal-grid');
-      DAYS[lang()].forEach((d) => cells.append(el('div', 'cal-week soft', d)));
+      WEEK[lang()].forEach((d, i) => cells.append(el('div', `cal-week${i === 6 ? ' friday-col' : ' soft'}`, d)));
       for (let i = 0; i < data.lead; i++) cells.append(el('div'));
       for (const d of data.days) {
         const c = el('div', `cal-day${d.today ? ' today' : ''}`);
-        c.append(el('span', 'h', String(d.hijri)), el('span', 'g soft', `${d.day}/${d.month}`));
+        c.append(el('span', 'h', String(d.hijri)), el('span', 'g soft', String(d.day)));
         cells.append(c);
       }
       grid.append(top, cells);
-      const side = el('aside', 'cal-side');
-      const ramadan = occasions.find((o) => o.key === 'ramadan');
-      if (ramadan) {
-        const card = el('div', 'glass ramadan');
-        card.append(el('span', 'soft', tr('باقي لرمضان', 'Until Ramadan')), el('b', '', String(ramadan.days_left)), el('span', 'soft', tr('يوم', 'days')));
-        side.append(card);
-      }
-      const list = el('div', 'glass occasions');
-      for (const o of occasions.filter((x) => x.key !== 'ramadan').slice(0, 4)) {
-        const r = el('div', 'occasion');
-        const t = el('span', ''); t.append(el('b', '', NAMES[o.key][ar() ? 0 : 1]), el('span', 'soft', `${o.day} ${MONTHS[lang()][o.month - 1]} ${o.year}`));
-        const left = el('span', 'soft', o.days_left === 0 ? tr('اليوم', 'Today') : `${o.days_left} ${tr('يوم', 'days')}`);
-        r.append(t, left);
-        list.append(r);
-      }
-      side.append(list);
-      layout.append(grid, side);
+
+      const side = el('aside', 'cal-side'); side.append(today, coming);
+      const layout = el('div', 'calendar-layout'); layout.append(side, grid);
+      const page = $('calendar');
       page.replaceChildren(head, layout);
+      page.classList.remove('enter'); void page.offsetWidth; page.classList.add('enter');
     }
     return { show: draw, refresh: () => { if (current === 'calendar') draw(); } };
   })(),
