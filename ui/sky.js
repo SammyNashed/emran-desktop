@@ -141,6 +141,7 @@
     const [first, second] = canvases;
     for (const c of [first, second]) { c.width = W; c.height = H; }
     host.style.setProperty('--tile', `${W * 3}px`);
+    host.dataset.tile = W * 3;
     const g = first.getContext('2d');
     const out = g.createImageData(W, H);
     const step = T / W;
@@ -176,6 +177,17 @@
     ]);
   }
 
+  // Moved once a second, in the same frame as the clock, so the window only redraws once a second.
+  function drift() {
+    const seconds = Date.now() / 1000;
+    const place = (id, speed) => {
+      const host = document.getElementById(id), tile = Number(host.dataset.tile);
+      if (tile) { const moved = ((seconds * speed) % tile + tile) % tile; host.style.transform = `translateX(${-Math.round(moved)}px)`; }
+    };
+    place('clouds-far', 0.5);
+    place('clouds-near', 1.2);
+  }
+
   // Stars never sit beside a word, where they read as a stray full stop.
   function drawStars() {
     const canvas = document.getElementById('stars');
@@ -196,5 +208,5 @@
     }
   }
 
-  window.EmranSky = { compute, apply, drawStars, redraw: () => { if (lastSky) { applyBackground(lastSky); drawClouds(); } } };
+  window.EmranSky = { compute, apply, drawStars, drift, redraw: () => { if (lastSky) { applyBackground(lastSky); drawClouds(); } } };
 })();

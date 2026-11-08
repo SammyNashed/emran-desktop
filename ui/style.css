@@ -29,23 +29,18 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ink); outli
 .icon { width: calc(var(--u) * 22); height: calc(var(--u) * 22); flex: none; }
 [dir="ltr"] .arrow-start, [dir="rtl"] .arrow-end { transform: scaleX(-1); }
 
-.glass { position: relative; background: linear-gradient(var(--sheen), transparent 45%), var(--frost); border: 1px solid var(--stroke); border-radius: calc(var(--u) * 26); box-shadow: 0 calc(var(--u) * 8) calc(var(--u) * 24) var(--shadow); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.glass { position: relative; background: linear-gradient(var(--sheen), transparent 45%), var(--frost); border: 1px solid var(--stroke); border-radius: calc(var(--u) * 26); box-shadow: 0 calc(var(--u) * 8) calc(var(--u) * 24) var(--shadow); }
 
 
 /* Sky */
 #sky-clouds { position: fixed; inset: 0; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(180deg, transparent 6%, rgb(0 0 0 / .5) 24%, #000 42%, #000 92%, transparent); mask-image: linear-gradient(180deg, transparent 6%, rgb(0 0 0 / .5) 24%, #000 42%, #000 92%, transparent); }
-.cloud-layer { position: absolute; top: 0; inset-inline-start: 0; height: 100%; display: flex; width: calc(var(--tile, 100vw) * 2); will-change: transform; direction: ltr; left: 0; right: auto; }
+.cloud-layer { position: absolute; top: 0; inset-inline-start: 0; height: 100%; display: flex; width: calc(var(--tile, 100vw) * 2); direction: ltr; left: 0; right: auto; }
 .cloud-layer canvas { width: var(--tile, 100vw); height: 100%; flex: none; }
-#clouds-far { animation: drift-right 640s steps(2600) infinite; }
-#clouds-near { animation: drift-left 300s steps(2400) infinite; }
-@keyframes drift-left { to { transform: translateX(calc(var(--tile, 100vw) * -1)); } }
-@keyframes drift-right { from { transform: translateX(calc(var(--tile, 100vw) * -1)); } to { transform: none; } }
 
 /* Motion */
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgb(255 183 77 / .5); } 50% { box-shadow: 0 0 0 calc(var(--u) * 9) rgb(255 183 77 / 0); } }
 @keyframes bump { 0% { transform: scale(1); } 35% { transform: scale(.94); } 100% { transform: scale(1); } }
 @keyframes grow { from { transform: scaleY(0); } to { transform: none; } }
 .enter > *, .enter .home-main > *, .enter .cards > * { animation: rise .55s cubic-bezier(.16, 1, .3, 1) both; }
@@ -134,7 +129,7 @@ button:active { transform: scale(.97); }
 .stations-wrap { position: relative; }
 .track { position: absolute; top: calc(var(--u) * 19); inset-inline: calc(100% / 12); height: 2px; border-radius: 1px; background: var(--stroke); }
 .track-fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 1px; background: #ffb74d; transition: width 1s linear; }
-.orb { position: absolute; top: 50%; width: calc(var(--u) * 14); height: calc(var(--u) * 14); margin-top: calc(var(--u) * -7); margin-inline-start: calc(var(--u) * -7); border-radius: 50%; background: #ffb74d; animation: breathe 2.6s ease-in-out infinite; transition: inset-inline-start 1s linear; }
+.orb { position: absolute; top: 50%; width: calc(var(--u) * 14); height: calc(var(--u) * 14); margin-top: calc(var(--u) * -7); margin-inline-start: calc(var(--u) * -7); border-radius: 50%; background: #ffb74d; box-shadow: 0 0 0 calc(var(--u) * 5) rgb(255 183 77 / .22); transition: inset-inline-start 1s linear; }
 .stations { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .station { position: relative; padding: calc(var(--u) * 12) 0 calc(var(--u) * 8); text-align: center; border-radius: calc(var(--u) * 18); border: 1.5px solid transparent; color: var(--ink-soft); }
 .stop-dot { display: block; margin: 0 auto calc(var(--u) * 8); width: calc(var(--u) * 10); height: calc(var(--u) * 10); border-radius: 50%; background: var(--ink-soft); }

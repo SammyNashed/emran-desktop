@@ -105,23 +105,29 @@ function heroState() {
   return { key: next.key, label: next.key === 'Sunrise' ? tr('باقي للشروق', 'Time to sunrise') : tr('باقي للأذان', 'Time to adhan'), big: hms(left), name: prayerName(next.key, next.weekday), at: next.clock, extraName: next.iqama_clock ? tr('الإقامة', 'Iqama') : null, extraAt: next.iqama_clock };
 }
 
+// Only touches what changed, so a tick of the clock repaints the seconds and nothing else.
+function setText(id, value) { const node = $(id); if (node.textContent !== value) node.textContent = value; }
+function setAttr(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
+
 function renderHero() {
   const h = heroState();
-  $('count-label').textContent = h.label;
-  $('countdown').textContent = h.big;
-  $('next-name').textContent = h.name;
-  $('next-time').textContent = h.at;
-  $('extra-pill').hidden = !h.extraName;
-  if (h.extraName) { $('extra-name').textContent = h.extraName; $('extra-time').textContent = h.extraAt; }
+  setText('count-label', h.label);
+  setText('countdown', h.big);
+  setText('next-name', h.name);
+  setText('next-time', h.at);
+  const noExtra = !h.extraName;
+  if ($('extra-pill').hidden !== noExtra) $('extra-pill').hidden = noExtra;
+  if (h.extraName) { setText('extra-name', h.extraName); setText('extra-time', h.extraAt); }
   const on = snap.settings.bells[h.key.toLowerCase()];
   const bell = $('bell');
   bell.dataset.key = h.key;
-  bell.setAttribute('aria-checked', String(on));
-  bell.setAttribute('aria-label', on ? tr('الأذان مفعّل', 'Adhan on') : tr('الأذان مغلق', 'Adhan off'));
-  $('bell-glyph').setAttribute('href', on ? '#i-bell' : '#i-bell-off');
+  setAttr(bell, 'aria-checked', String(on));
+  setAttr(bell, 'aria-label', on ? tr('الأذان مفعّل', 'Adhan on') : tr('الأذان مغلق', 'Adhan off'));
+  setAttr($('bell-glyph'), 'href', on ? '#i-bell' : '#i-bell-off');
   const back = $('back-next');
-  back.hidden = !previewRow();
-  back.textContent = tr('العودة للصلاة القادمة', 'Back to the next prayer');
+  const noPreview = !previewRow();
+  if (back.hidden !== noPreview) back.hidden = noPreview;
+  setText('back-next', tr('العودة للصلاة القادمة', 'Back to the next prayer'));
 }
 
 function todaysAyah() {
@@ -364,10 +370,10 @@ function updateSky() {
 let refreshing = false;
 function tick() {
   if (!snap) return;
-  renderHero();
+  if (current === 'home') renderHero();
   const left = Math.max(0, Math.floor((snap.next.epoch_ms - Date.now()) / 1000));
-  $('mini-name').textContent = prayerName(snap.next.key, snap.next.weekday);
-  $('mini-count').textContent = hms(left);
+  if (current !== 'home') { setText('mini-name', prayerName(snap.next.key, snap.next.weekday)); setText('mini-count', hms(left)); }
+  if (!document.hidden) EmranSky.drift();
   if (snap.next.epoch_ms <= Date.now() && !refreshing) {
     refreshing = true;
     refresh().finally(() => { setTimeout(() => { refreshing = false; }, 1000); });
