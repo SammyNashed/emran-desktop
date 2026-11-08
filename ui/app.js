@@ -320,6 +320,37 @@ function openIqama() {
   });
 }
 
+const hhmm = (m) => `${two(Math.floor(m / 60))}:${two(m % 60)}`;
+
+// Quiet hours: the notification still arrives, the adhan stays silent. Days are Monday = bit 0.
+function openQuiet() {
+  showDialog((d) => {
+    const q = snap.settings.quiet;
+    d.append(el('h3', '', tr('ساعات الهدوء', 'Quiet hours')));
+    const seg = el('div', 'segmented');
+    seg.append(button(q ? '' : 'on', tr('متوقف', 'Off'), () => save({ quiet: null })), button(q ? 'on' : '', tr('مفعّل', 'On'), () => { if (!q) save({ quiet: { days: 31, start: 480, end: 840 } }); }));
+    d.append(seg);
+    if (q) {
+      const set = (patch) => save({ quiet: { ...q, ...patch } });
+      const line = (label, key) => {
+        const r = el('div', 'offset');
+        const c = el('span', 'clock', hhmm(q[key])); c.dir = 'ltr';
+        r.append(el('span', '', label), c, button('step', '−', () => set({ [key]: (q[key] + 1440 - 15) % 1440 })), el('span', 'delta', ''), button('step', '+', () => set({ [key]: (q[key] + 15) % 1440 })));
+        return r;
+      };
+      d.append(line(tr('من', 'From'), 'start'), line(tr('إلى', 'To'), 'end'));
+      const days = el('div', 'day-chips');
+      const names = ar() ? ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      for (const bit of [5, 6, 0, 1, 2, 3, 4]) {
+        const on = (q.days >> bit) & 1;
+        days.append(button(`day-chip${on ? ' on' : ''}`, names[bit], () => set({ days: q.days ^ (1 << bit) })));
+      }
+      d.append(days);
+    }
+    d.append(soundFooter());
+  });
+}
+
 function renderSettings() {
   const s = snap.settings;
   $('settings-title').textContent = tr('الإعدادات', 'Settings');
@@ -342,6 +373,8 @@ function renderSettings() {
   const fajr = [['', tr('الأذان', 'The adhan')], ['mishary_alafasy', tr('«الصلاة خير من النوم»', '“Prayer is better than sleep”')]];
   row(adhan, tr('صوت الفجر', 'Fajr sound'), fajr.find((f) => f[0] === s.fajr_sound)[1], () => choice(tr('صوت الفجر', 'Fajr sound'), fajr, s.fajr_sound, (v) => save({ fajr_sound: v }), 'Fajr'));
   row(adhan, tr('حدّ الصوت', 'Volume limit'), `${s.loudness}%`, openLoudness);
+  row(adhan, tr('ساعات الهدوء', 'Quiet hours'), s.quiet ? `\u2066${hhmm(s.quiet.start)}–${hhmm(s.quiet.end)}\u2069` : tr('متوقف', 'Off'), openQuiet);
+  row(adhan, tr('مؤقّت الأذان القادم', 'Countdown to the adhan'), s.countdown ? tr(`قبل ${s.countdown} دقيقة`, `${s.countdown} min before`) : tr('متوقف', 'Off'), () => choice(tr('مؤقّت الأذان القادم', 'Countdown to the adhan'), [0, 5, 10, 15, 20, 30].map((m) => [m, m ? tr(`قبل ${m} دقيقة`, `${m} minutes before`) : tr('متوقف', 'Off')]), s.countdown, (v) => save({ countdown: v })));
 
   const general = $('rows-general'); general.replaceChildren();
   row(general, tr('اللغة', 'Language'), ar() ? 'العربية' : 'English', () => choice(tr('اللغة', 'Language'), [['ar', 'العربية'], ['en', 'English']], s.lang, (v) => save({ lang: v })));

@@ -3,6 +3,7 @@
 mod audio;
 mod hadith;
 mod mushaf;
+mod recite;
 mod settings;
 mod tajweed;
 
@@ -16,7 +17,7 @@ use serde::Serialize;
 use settings::Settings;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -51,6 +52,8 @@ struct Shared {
     rearm: AtomicBool,
     tray: Mutex<Option<Tray>>,
     card_title: Mutex<String>,
+    reciting: OnceLock<recite::Reciting>,
+    download_cancel: Arc<AtomicBool>,
 }
 
 fn prayer_name(prayer: Prayer, arabic: bool, day: Date) -> &'static str {
@@ -355,11 +358,49 @@ fn fire_adhan(app: &AppHandle, prayer: Prayer, day: Date) {
     if let Err(error) = app.notification().builder().title(&title).body(&body).show() {
         eprintln!("notification failed: {error}");
     }
+    // Quiet hours: the notification still comes, the adhan stays silent (the phone vibrates instead).
+    let local = settings.options().zone.to_datetime(Timestamp::now());
+    let quiet = settings.quiet.as_ref().is_some_and(|q| q.covers(local.date().weekday().to_monday_zero_offset() as u8, local.hour() as u16 * 60 + local.minute() as u16));
     // Sunrise is a reminder that Fajr's time is over, never an adhan.
-    if !settings.muted && prayer != Prayer::Sunrise {
+    if !settings.muted && !quiet && prayer != Prayer::Sunrise {
+        if let Some(r) = app.state::<Shared>().reciting.get() {
+            r.control("pause");
+        }
         start_sound(app, prayer.key());
         show_card(app, title);
     }
+}
+
+/// The phone's quiet "Asr in 15 min" notice, once per adhan (never Sunrise).
+fn countdown(app: &AppHandle, settings: &Settings, options: &Options, now: Timestamp, announced: &mut i64) {
+    if settings.countdown == 0 {
+        return;
+    }
+    let mut event = next_event(now, options);
+    if event.prayer == Prayer::Sunrise {
+        event = next_event(event.instant, options);
+    }
+    let left = event.instant.as_second() - now.as_second();
+    if left > settings.countdown as i64 * 60 || left <= 0 || *announced == event.instant.as_second() || !bell_on(settings, event.prayer) {
+        return;
+    }
+    *announced = event.instant.as_second();
+    let arabic = settings.is_arabic();
+    let name = prayer_name(event.prayer, arabic, event.at.date());
+    let minutes = (left + 59) / 60;
+    let at = clock(event.at, settings.clock24, arabic);
+    let (title, body) = if arabic {
+        let span = match minutes {
+            1 => "دقيقة".to_string(),
+            2 => "دقيقتين".to_string(),
+            3..=10 => format!("{minutes} دقائق"),
+            _ => format!("{minutes} دقيقة"),
+        };
+        (format!("{name} بعد {span}"), format!("الأذان الساعة {at}"))
+    } else {
+        (format!("{name} in {minutes} min"), format!("Adhan at {at}"))
+    };
+    let _ = app.notification().builder().title(&title).body(&body).show();
 }
 
 /// Checks the wall clock twice a second instead of sleeping until the prayer, so it stays right
@@ -369,6 +410,7 @@ fn run_scheduler(app: AppHandle) {
     let mut last_line = String::new();
     let mut last_day: Option<Date> = None;
     let mut last_next = 0i64;
+    let mut announced = 0i64;
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let shared = app.state::<Shared>();
@@ -392,6 +434,7 @@ fn run_scheduler(app: AppHandle) {
         }
 
         let next = next_event(now, &options);
+        countdown(&app, &settings, &options, now, &mut announced);
         let day = options.zone.to_datetime(now).date();
         if last_day != Some(day) || last_next != next.instant.as_second() {
             last_day = Some(day);
@@ -542,6 +585,90 @@ struct MushafPage {
 async fn mushaf_page(page: u16, width: f32, height: f32, theme: String) -> MushafPage {
     let image = mushaf::draw(page.clamp(1, 604), width.max(100.0), height.max(100.0), &theme);
     MushafPage { svg: image.svg, width: image.width }
+}
+
+#[derive(Serialize)]
+struct ReciterInfo {
+    id: &'static str,
+    ar: &'static str,
+    en: &'static str,
+    whole: bool,
+    bytes_per_word: u32,
+    installed: Vec<u16>,
+    bytes: u64,
+}
+
+fn reciting(shared: &Shared) -> &recite::Reciting {
+    shared.reciting.get().expect("recitation started in setup")
+}
+
+#[tauri::command]
+fn reciters(shared: State<Shared>) -> Vec<ReciterInfo> {
+    let store = reciting(&shared).store();
+    recite::RECITERS
+        .iter()
+        .map(|r| ReciterInfo { id: r.id, ar: r.ar, en: r.en, whole: r.whole_surah(), bytes_per_word: r.bytes_per_word, installed: store.installed_surahs(r.id), bytes: store.bytes(r.id) })
+        .collect()
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    reciter: String,
+    surah: u16,
+    done: usize,
+    total: usize,
+}
+
+/// The only network call in the app, and only when the user presses download.
+#[tauri::command]
+async fn audio_download(app: AppHandle, reciter: String, surah: u16) -> Result<(), String> {
+    let r = recite::find(&reciter).ok_or("unknown reciter")?;
+    let surah = surah.clamp(1, 114);
+    let shared = app.state::<Shared>();
+    let cancel = shared.download_cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let ayat = mushaf::ayah_count(surah);
+    let handle = app.clone();
+    let id = reciter.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = handle.state::<Shared>();
+        reciting(&shared).store().download(r, surah, ayat, &cancel, |done, total| {
+            let _ = handle.emit("audio-progress", Progress { reciter: id.clone(), surah, done, total });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn audio_cancel(shared: State<Shared>) {
+    shared.download_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn audio_remove(shared: State<Shared>, reciter: String) -> Result<(), String> {
+    reciting(&shared).control("stop");
+    reciting(&shared).store().remove(&reciter).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn recite_play(shared: State<Shared>, reciter: String, surah: u16, ayah: u16) -> Result<(), String> {
+    let r = recite::find(&reciter).ok_or("unknown reciter")?;
+    let surah = surah.clamp(1, 114);
+    shared.audio.stop();
+    reciting(&shared).play(r, surah, ayah, mushaf::ayah_count(surah))
+}
+
+#[tauri::command]
+fn recite_preview(shared: State<Shared>, reciter: String) {
+    if let Some(r) = recite::find(&reciter) {
+        reciting(&shared).preview(r);
+    }
+}
+
+#[tauri::command]
+fn recite_control(shared: State<Shared>, action: String) {
+    reciting(&shared).control(&action);
 }
 
 #[tauri::command]
@@ -715,7 +842,15 @@ pub fn run() {
                 rearm: AtomicBool::new(false),
                 tray: Mutex::new(None),
                 card_title: Mutex::new(String::new()),
+                reciting: OnceLock::new(),
+                download_cancel: Arc::new(AtomicBool::new(false)),
             });
+            let audio_root = app.path().app_data_dir()?.join("audio");
+            let recite_handle = handle.clone();
+            let reciting = recite::Reciting::spawn(recite::Store::new(audio_root), move |state| {
+                let _ = recite_handle.emit("recite", state);
+            });
+            let _ = app.state::<Shared>().reciting.set(reciting);
             let tray = build_tray(&handle)?;
             let shared = app.state::<Shared>();
             *shared.tray.lock().unwrap() = Some(tray);
@@ -748,6 +883,13 @@ pub fn run() {
             store_get,
             store_set,
             hadith_books,
+            reciters,
+            audio_download,
+            audio_cancel,
+            audio_remove,
+            recite_play,
+            recite_preview,
+            recite_control,
             hadith_search,
             mushaf_page,
             hadith_chapters,

@@ -112,7 +112,7 @@ impl Source for VorbisSource {
 }
 
 /// Decodes Ogg Opus packet by packet, so a four-minute adhan never sits in memory as raw audio.
-struct OpusSource {
+pub(crate) struct OpusSource {
     packets: PacketReader<Cursor<&'static [u8]>>,
     decoder: OpusDecoder,
     channels: u16,
@@ -127,7 +127,7 @@ const OPUS_RATE: u32 = 48_000;
 const OPUS_MAX_FRAME: usize = 5760;
 
 impl OpusSource {
-    fn new(bytes: &'static [u8]) -> Result<OpusSource, String> {
+    pub(crate) fn new(bytes: &'static [u8]) -> Result<OpusSource, String> {
         let mut packets = PacketReader::new(Cursor::new(bytes));
         let head = packets.read_packet().map_err(|e| e.to_string())?.ok_or("empty stream")?;
         if head.data.len() < 19 || &head.data[..8] != b"OpusHead" {

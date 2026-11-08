@@ -4,6 +4,12 @@
   await refresh();
   go('home');
   await listen('changed', refresh);
+  await Recite.reciters();
+  $('player-toggle').addEventListener('click', () => Recite.control(Recite.state?.playing ? 'pause' : 'resume'));
+  $('player-prev').addEventListener('click', () => Recite.control('previous'));
+  $('player-next').addEventListener('click', () => Recite.control('next'));
+  $('player-stop').addEventListener('click', () => Recite.control('stop'));
+  $('player').addEventListener('dblclick', () => { const st = Recite.state; if (st) { go('quran'); Pages.quran.open(st.surah, Math.max(1, st.ayah)); } });
   setInterval(tick, 1000);
   setInterval(() => { updateSky(); updateTrack(); }, 30000);
   if (!snap.settings.onboarded) Onboarding.start();

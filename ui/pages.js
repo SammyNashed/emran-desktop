@@ -18,6 +18,48 @@ const Saved = (() => {
 
 const Click = { muted: false, audio: new Audio('audio/masbaha.ogg'), play() { if (this.muted) return; try { this.audio.currentTime = 0; this.audio.play().catch(() => {}); } catch (_) {} } };
 
+// Recitation: what is playing, downloads in flight, and the bar that follows you between pages.
+const Recite = (() => {
+  let state = null, list = null, progress = null, words = null;
+  const listeners = new Set();
+  const fmtMB = (b) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} ${tr('م.ب', 'MB')}`;
+  async function reciters(force) { if (!list || force) list = await invoke('reciters'); return list; }
+  function chosen() { return list?.find((r) => r.id === snap.settings.reciter) ?? list?.[0]; }
+  async function wordsOf(s) {
+    if (!words) { const q = await json('data/quran.json'); words = q.map((c) => c.verses.reduce((n, v) => n + v.text.split(' ').length, 0)); }
+    return words[s - 1];
+  }
+  function emit() { listeners.forEach((f) => f()); bar(); }
+  function bar() {
+    const b = $('player');
+    const show = state && !state.preview;
+    b.hidden = !show;
+    if (!show) return;
+    const name = Pages.quran.surahName(state.surah);
+    $('player-title').textContent = state.whole ? tr(`سورة ${name} · السورة كاملة`, `${name} · The whole surah`) : state.ayah === 0 ? tr(`سورة ${name} · البسملة`, `${name} · Bismillah`) : tr(`سورة ${name} · الآية ${state.ayah}`, `${name} · Ayah ${state.ayah}`);
+    $('player-sub').textContent = (() => { const r = list?.find((x) => x.id === state.reciter); return r ? (ar() ? r.ar : r.en) : ''; })();
+    $('player-toggle').innerHTML = ICON(state.playing ? 'i-pause' : 'i-play');
+    for (const id of ['player-prev', 'player-next']) $(id).hidden = state.whole;
+  }
+  listen('recite', (e) => { state = e.payload; emit(); });
+  listen('audio-progress', (e) => { progress = e.payload; emit(); });
+  window.addEventListener('DOMContentLoaded', () => {});
+  return {
+    get state() { return state; }, get progress() { return progress; },
+    reciters, chosen, wordsOf, fmtMB, bar,
+    on(f) { listeners.add(f); return () => listeners.delete(f); },
+    async download(s) {
+      const r = chosen();
+      progress = { reciter: r.id, surah: s, done: 0, total: 1 }; emit();
+      try { await invoke('audio_download', { reciter: r.id, surah: s }); progress = null; await reciters(true); emit(); return true; }
+      catch (err) { progress = { ...progress, error: String(err) }; emit(); return false; }
+    },
+    cancel() { invoke('audio_cancel'); },
+    play(s, a) { return invoke('recite_play', { reciter: chosen().id, surah: s, ayah: a }); },
+    control(action) { invoke('recite_control', { action }); },
+  };
+})();
+
 const arabicDigits = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
 const json = (path) => fetch(path).then((r) => r.json());
 
@@ -72,9 +114,15 @@ const Pages = {
       const ring = el('span', 'ring-play'); ring.innerHTML = `<svg viewBox="0 0 64 64"><circle class="rb" cx="32" cy="32" r="28" pathLength="100"/><circle class="rf" cx="32" cy="32" r="28" pathLength="100" style="stroke-dashoffset:${100 - (read / 604) * 100}"/></svg>${ICON('i-play')}`;
       card.append(ring);
       card.addEventListener('click', () => open(target.s, target.a));
+      const listenCard = el('button', 'glass q-link'); listenCard.type = 'button'; listenCard.innerHTML = ICON('i-headphones'); listenCard.append(el('span', '', tr('استمع إلى التلاوة', 'Listen to a recitation')));
+      listenCard.addEventListener('click', async () => { await open(target.s, target.a); showListen(); });
+      const pair = el('div', 'q-pair');
       const saved = el('button', 'glass q-link'); saved.type = 'button'; saved.innerHTML = ICON('i-saved-line'); saved.append(el('span', '', tr('المحفوظات', 'Saved')));
       saved.addEventListener('click', () => go('saved'));
-      side.append(search, card, saved);
+      const recitersCard = el('button', 'glass q-link'); recitersCard.type = 'button'; recitersCard.innerHTML = ICON('i-wave'); recitersCard.append(el('span', '', tr('القرّاء', 'Reciters')));
+      recitersCard.addEventListener('click', () => reciterDialog());
+      pair.append(saved, recitersCard);
+      side.append(search, card, listenCard, pair);
       if (marks.length) {
         side.append(el('div', 'list-group', tr('علاماتك', 'Your marks')));
         const chips = el('div', 'chips');
@@ -132,6 +180,8 @@ const Pages = {
       if (shown && title) title.textContent = ar() ? data[shown[0] - 1].name : data[shown[0] - 1].transliteration;
       if (panel) markBands(panel.s, panel.a, 'on');
       if (flashS) markBands(flashS, flashA, 'focus');
+      const st = Recite.state;
+      if (st && !st.preview && !st.whole && st.ayah) markBands(st.surah, st.ayah, 'play');
     }
 
     function markBands(s, a, cls) {
@@ -151,9 +201,10 @@ const Pages = {
       const back = el('button', 'm-tool'); back.type = 'button'; back.innerHTML = '<svg class="icon back-arrow"><use href="#i-back"/></svg>'; back.setAttribute('aria-label', tr('رجوع', 'Back')); back.addEventListener('click', () => { closePanel(); document.body.classList.remove('reading'); home(); });
       const title = el('button', 'm-title'); title.type = 'button'; title.innerHTML = '<span></span><svg class="icon caret" viewBox="0 0 24 24"><path fill="currentColor" d="M7 10l5 5 5-5z"/></svg>'; title.addEventListener('click', surahPicker);
       const tools = el('div', 'm-tools');
+      const listenB = el('button', 'm-tool'); listenB.type = 'button'; listenB.innerHTML = ICON('i-headphones'); listenB.setAttribute('aria-label', tr('استماع', 'Listen')); listenB.addEventListener('click', () => showListen());
       const display = el('button', 'm-tool'); display.type = 'button'; display.innerHTML = ICON('i-tune'); display.setAttribute('aria-label', tr('العرض', 'Display')); display.addEventListener('click', displayDialog);
       const mark = el('button', 'm-tool'); mark.type = 'button'; mark.innerHTML = ICON('i-saved-line'); mark.setAttribute('aria-label', tr('علامة', 'Bookmark')); mark.addEventListener('click', markDialog);
-      tools.append(display, mark);
+      tools.append(listenB, display, mark);
       top.append(back, title, tools);
       const stage = el('div', 'm-stage');
       const odd = () => (page % 2 ? page : page - 1);
@@ -185,6 +236,96 @@ const Pages = {
         d.append(key_, soundFooter());
       });
     }
+
+    function spreadSurah() {
+      const odd = page % 2 ? page : page - 1;
+      const runs = [...(lines[odd] ?? []), ...(lines[odd + 1] ?? [])].flat();
+      return (runs.find((run) => run[0] === last?.s) ?? runs[0] ?? [1, 1])[0];
+    }
+
+    function firstAyahOnSpread(s) {
+      const odd = page % 2 ? page : page - 1;
+      const run = [...(lines[odd] ?? []), ...(lines[odd + 1] ?? [])].flat().find((r) => r[0] === s);
+      return run ? run[1] : 1;
+    }
+
+    // The listen panel: who recites, and either play or download this surah.
+    let unlisten = null;
+    async function showListen() {
+      await Recite.reciters();
+      panel = null;
+      markBands(null, null, 'on');
+      const p = root().querySelector('.m-panel');
+      p.hidden = false;
+      unlisten?.();
+      const draw = async () => {
+        if (p.hidden) { unlisten?.(); return; }
+        const s = spreadSurah(), c = data[s - 1], r = Recite.chosen();
+        const head = el('div', 'panel-head');
+        const x = button('icon-button', '', () => { p.hidden = true; unlisten?.(); }); x.innerHTML = ICON('i-x');
+        head.append(el('h3', '', tr('استماع', 'Listen')), x);
+        const who = el('button', 'listen-who'); who.type = 'button';
+        const t = el('span', 'listen-who-text'); t.append(el('span', 'soft', tr('القارئ', 'Reciter')), el('b', '', ar() ? r.ar : r.en));
+        who.append(t); who.insertAdjacentHTML('beforeend', '<svg class="icon chevron"><use href="#i-chevron"/></svg>');
+        who.addEventListener('click', () => reciterDialog(draw));
+        const body = el('div', 'listen-body');
+        body.append(el('div', 'listen-surah quran', `سورة ${c.name}`));
+        const installed = r.installed.includes(s);
+        const pr = Recite.progress;
+        const st = Recite.state;
+        if (installed) {
+          const from = firstAyahOnSpread(s);
+          body.append(button('action primary big', tr('استماع من هذه الصفحة', 'Play from this page'), () => Recite.play(s, from)));
+          if (from > 1) body.append(button('action big', tr('من بداية السورة', 'From the start of the surah'), () => Recite.play(s, 1)));
+          if (r.whole) body.append(el('p', 'soft small', tr('هذا القارئ مسجَّل سورةً كاملة، فلا تُعلَّم الآيات أثناء التلاوة.', 'This reciter is recorded a whole surah at a time, so ayat are not marked while it plays.')));
+        } else if (pr && pr.reciter === r.id && pr.surah === s && !pr.error) {
+          const bar = el('div', 'progress'); const fill = el('span', ''); fill.style.width = `${(pr.done / Math.max(1, pr.total)) * 100}%`; bar.append(fill);
+          body.append(el('p', 'soft', tr('جارٍ تنزيل السورة…', 'Downloading the surah…')), bar, button('action big', tr('إلغاء', 'Cancel'), () => Recite.cancel()));
+        } else {
+          const size = (await Recite.wordsOf(s)) * r.bytes_per_word;
+          if (pr && pr.error && pr.surah === s) body.append(el('p', 'soft small', pr.error === 'cancelled' ? tr('أُلغي التنزيل.', 'Download cancelled.') : tr('تعذّر التنزيل. تحقّق من الاتصال وحاول مجددًا.', "Couldn't download. Check the connection and try again.")));
+          body.append(el('p', 'soft', tr('تُنزَّل السورة مرة واحدة وتبقى على جهازك، فتُسمع بعدها دون إنترنت.', 'The surah downloads once and stays on your computer, so it plays offline after that.')));
+          body.append(button('action primary big', `${tr('تنزيل السورة', 'Download the surah')} · \u2066${Recite.fmtMB(size)}\u2069`, () => Recite.download(s)));
+        }
+        p.replaceChildren(head, who, body);
+      };
+      unlisten = Recite.on(draw);
+      draw();
+    }
+
+    async function reciterDialog(after) {
+      const list = await Recite.reciters(true);
+      showDialog((d) => {
+        d.append(el('h3', '', tr('القرّاء', 'Reciters')));
+        const box = el('div', 'list');
+        for (const r of list) {
+          const line = button(`choice${r.id === snap.settings.reciter ? ' selected' : ''}`, '', async () => { await save({ reciter: r.id }); dialogUpdate(); after?.(); });
+          const t = el('span', 'reciter-text'); t.append(el('span', '', ar() ? r.ar : r.en), el('span', 'soft small', r.installed.length ? tr(`${r.installed.length} سورة على جهازك · ${Recite.fmtMB(r.bytes)}`, `${r.installed.length} surahs on this computer · ${Recite.fmtMB(r.bytes)}`) : tr('لا شيء منزّل', 'Nothing downloaded')));
+          const play = el('span', 'listen'); play.innerHTML = ICON('i-play'); play.setAttribute('role', 'button'); play.setAttribute('aria-label', tr('استماع', 'Listen'));
+          play.addEventListener('click', (e) => { e.stopPropagation(); invoke('recite_preview', { reciter: r.id }); });
+          line.append(t, play);
+          if (r.installed.length) {
+            const del = el('span', 'listen'); del.innerHTML = ICON('i-trash'); del.setAttribute('role', 'button'); del.setAttribute('aria-label', tr('حذف', 'Delete'));
+            del.addEventListener('click', async (e) => { e.stopPropagation(); await invoke('audio_remove', { reciter: r.id }); await Recite.reciters(true); reciterDialog(after); });
+            line.append(del);
+          }
+          box.append(line);
+        }
+        const foot = el('div', 'footer'); foot.append(button('action', tr('تم', 'Done'), () => { Recite.control('stop'); closeDialog(); after?.(); }));
+        d.append(box, foot);
+      });
+    }
+
+    // Follow the ayah being recited: mark it, and turn the page when it moves on.
+    Recite.on(() => {
+      const st = Recite.state;
+      if (!st || st.preview || !lines || current !== 'quran' || !root().querySelector('.m-book')) { if (!st) markBands(null, null, 'play'); return; }
+      if (st.whole || st.ayah === 0) { markBands(null, null, 'play'); return; }
+      const target = pageOf(st.surah, st.ayah);
+      const odd = page % 2 ? page : page - 1;
+      if (target !== odd && target !== odd + 1) { page = target; drawBook().then(() => markBands(st.surah, st.ayah, 'play')); }
+      else markBands(st.surah, st.ayah, 'play');
+    });
 
     function surahPicker() {
       showDialog((d) => {
@@ -252,7 +393,7 @@ const Pages = {
       if (e.key === forward) setPage(odd + 2); else if (e.key === backward) setPage(odd - 2); else if (e.key === 'Escape') closePanel();
     });
 
-    return { show: () => { if (!built) home(); else if (!root().querySelector('.m-book')) home(); else document.body.classList.add('reading'); }, open, pageInfo: async (s, a) => { await load(); const p = pageOf(s, a); return { page: p, juz: juzOf(s, a), name: data[s - 1].name, en: data[s - 1].transliteration }; }, removeMark: async (s) => { await load(); marks = marks.filter((m) => m.s !== s); await Store.set('marks', marks); }, refresh: () => { if (built) { if (root().querySelector('.m-book')) { reader(); drawBook(); } else home(); } } };
+    return { surahName: (n) => (data ? (ar() ? data[n - 1].name : data[n - 1].transliteration) : String(n)), show: () => { if (!built) home(); else if (!root().querySelector('.m-book')) home(); else document.body.classList.add('reading'); }, open, pageInfo: async (s, a) => { await load(); const p = pageOf(s, a); return { page: p, juz: juzOf(s, a), name: data[s - 1].name, en: data[s - 1].transliteration }; }, removeMark: async (s) => { await load(); marks = marks.filter((m) => m.s !== s); await Store.set('marks', marks); }, refresh: () => { if (built) { if (root().querySelector('.m-book')) { reader(); drawBook(); } else home(); } } };
   })(),
 
   // ------------------------------------------------------------------ Adhkar

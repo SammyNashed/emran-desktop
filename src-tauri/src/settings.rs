@@ -55,6 +55,30 @@ impl Default for IqamaMinutes {
     }
 }
 
+/// Days are a bitmask, Monday = bit 0; minutes after midnight; an end before the start runs past midnight.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Quiet {
+    pub days: u8,
+    pub start: u16,
+    pub end: u16,
+}
+
+impl Quiet {
+    /// The phone's AdhanPolicy.isQuietNow.
+    pub fn covers(&self, weekday_monday_zero: u8, minute: u16) -> bool {
+        let today = weekday_monday_zero;
+        let yesterday = (today + 6) % 7;
+        let on = |d: u8| (self.days >> d) & 1 == 1;
+        if self.start <= self.end {
+            on(today) && minute >= self.start && minute < self.end
+        } else {
+            (on(today) && minute >= self.start) || (on(yesterday) && minute < self.end)
+        }
+    }
+}
+
+pub const LEAD_CHOICES: [u32; 6] = [0, 5, 10, 15, 20, 30];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -79,6 +103,10 @@ pub struct Settings {
     pub clock24: bool,
     pub autostart: bool,
     pub onboarded: bool,
+    pub quiet: Option<Quiet>,
+    /// Minutes before each adhan for the quiet countdown notification; 0 is off.
+    pub countdown: u32,
+    pub reciter: String,
 }
 
 impl Default for Settings {
@@ -103,6 +131,9 @@ impl Default for Settings {
             clock24: true,
             autostart: false,
             onboarded: false,
+            quiet: None,
+            countdown: 15,
+            reciter: "alafasy".into(),
         }
     }
 }
@@ -166,6 +197,17 @@ impl Settings {
             self.fajr_sound.clear();
         }
         self.loudness = self.loudness.clamp(20, 100);
+        if !LEAD_CHOICES.contains(&self.countdown) {
+            self.countdown = defaults.countdown;
+        }
+        if let Some(q) = self.quiet.as_mut() {
+            q.days &= 0x7F;
+            q.start = q.start.min(1439);
+            q.end = q.end.min(1439);
+        }
+        if crate::recite::find(&self.reciter).is_none() {
+            self.reciter = defaults.reciter.clone();
+        }
         self
     }
 
@@ -196,6 +238,23 @@ impl Settings {
 }
 
 /// The computer's own IANA zone, used when coordinates are typed by hand.
+#[cfg(test)]
+mod tests {
+    use super::Quiet;
+
+    #[test]
+    fn quiet_windows_follow_the_phone() {
+        let q = Quiet { days: 0b0011111, start: 8 * 60, end: 14 * 60 };
+        assert!(q.covers(0, 9 * 60));
+        assert!(!q.covers(5, 9 * 60));
+        assert!(!q.covers(0, 14 * 60));
+        let night = Quiet { days: 1 << 4, start: 22 * 60, end: 6 * 60 };
+        assert!(night.covers(4, 23 * 60));
+        assert!(night.covers(5, 5 * 60));
+        assert!(!night.covers(4, 5 * 60));
+    }
+}
+
 pub fn system_zone() -> String {
     jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_string()
 }

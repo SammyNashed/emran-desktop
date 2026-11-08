@@ -375,6 +375,12 @@ fn text_with_number(svg: &mut String, words: &str, number: Option<&str>, edge: f
     }
 }
 
+/// How many ayat a surah has.
+pub fn ayah_count(surah: u16) -> u16 {
+    let src = source();
+    (1..=300).take_while(|&a| src.words.contains_key(&(surah, a))).count() as u16
+}
+
 pub struct PageImage {
     pub svg: String,
     pub width: f32,
