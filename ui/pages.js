@@ -40,8 +40,16 @@ const Recite = (() => {
     $('player-sub').textContent = (() => { const r = list?.find((x) => x.id === state.reciter); return r ? (ar() ? r.ar : r.en) : ''; })();
     $('player-toggle').innerHTML = ICON(state.playing ? 'i-pause' : 'i-play');
     for (const id of ['player-prev', 'player-next']) $(id).hidden = state.whole;
+    // While a repeat is on, say so plainly, as the phone does, so a jump back never looks like a glitch.
+    const rp = $('player-repeat');
+    rp.innerHTML = ICON(state.repeat === 1 ? 'i-repeat-one' : 'i-repeat');
+    rp.classList.toggle('on', state.repeat > 0);
+    rp.title = tr('التكرار', 'Repeat');
+    $('player-queue').title = tr('قائمة التلاوة', 'Queue');
+    if (state.repeat === 2 || (state.repeat === 1 && state.whole)) $('player-sub').textContent += tr(' · تُكرَّر السورة كلها', ' · The whole surah repeats');
+    else if (state.repeat === 1) $('player-sub').textContent += state.ayah === 0 ? tr(' · تُكرَّر البسملة', ' · The Bismillah repeats') : tr(` · تُكرَّر الآية ${state.ayah}`, ` · Ayah ${state.ayah} repeats`);
   }
-  listen('recite', (e) => { state = e.payload; emit(); });
+  listen('recite', (e) => { state = e.payload; emit(); if (dialogUpdate && document.querySelector('#dialog .queue-row')) dialogUpdate(); });
   listen('audio-progress', (e) => { progress = e.payload; emit(); });
   window.addEventListener('DOMContentLoaded', () => {});
   return {
@@ -57,7 +65,169 @@ const Recite = (() => {
     cancel() { invoke('audio_cancel'); },
     play(s, a) { return invoke('recite_play', { reciter: chosen().id, surah: s, ayah: a }); },
     control(action) { invoke('recite_control', { action }); },
+    repeatDialog() {
+      showDialog((d) => {
+        d.append(el('h3', '', tr('التكرار', 'Repeat')));
+        const l = el('div', 'list');
+        [[0, tr('بلا تكرار', 'Off'), tr('تمضي التلاوة إلى آخرها', 'Plays straight through')],
+         [1, tr('تكرار الآية', 'Repeat the ayah'), tr('تُعاد الآية نفسها، للحفظ', 'The same ayah again and again, for memorising')],
+         [2, tr('تكرار السورة', 'Repeat the surah'), tr('تُعاد السورة من أولها حين تنتهي', 'The surah starts over when it ends')]].forEach(([mode, title, sub]) => {
+          const on = (state?.repeat ?? 0) === mode;
+          const r = el('button', 'choice tafsir-row' + (on ? ' selected' : '')); r.type = 'button';
+          const t = el('span', 'tafsir-name'); t.append(el('span', '', title), el('small', 'soft', sub)); r.append(t);
+          if (on) r.insertAdjacentHTML('beforeend', ICON('i-check'));
+          r.addEventListener('click', () => { invoke('recite_repeat', { mode }); closeDialog(); });
+          l.append(r);
+        });
+        const foot = el('div', 'footer'); foot.append(button('action', tr('إغلاق', 'Close'), closeDialog));
+        d.append(l, foot);
+      });
+    },
+    queueDialog() {
+      showDialog(async (d) => {
+        const st = state; if (!st) { closeDialog(); return; }
+        const all = await reciters(true), r = all.find((x) => x.id === st.reciter);
+        const queue = st.queue ?? [];
+        const choices = (r?.installed ?? []).filter((s) => !queue.includes(s));
+        const nm = (s) => Pages.quran.surahName(s);
+        d.replaceChildren(el('h3', '', tr('قائمة التلاوة', 'Queue')));
+        const l = el('div', 'list');
+        for (const s of queue) {
+          const cur = s === st.surah;
+          const row = el('div', 'choice tafsir-row queue-row' + (cur ? ' selected' : ''));
+          const n = el('span', 'queue-n'); if (cur) n.innerHTML = ICON('i-play'); else n.textContent = String(s);
+          row.append(n, el('span', 'tafsir-name', ar() ? `سورة ${nm(s)}` : nm(s)));
+          if (queue.length > 1) { const x = button('icon-button', '', (ev) => { ev.stopPropagation(); invoke('recite_remove', { surah: s }); }); x.innerHTML = ICON('i-x'); x.title = tr('إزالة', 'Remove'); row.append(x); }
+          row.addEventListener('click', () => invoke('recite_jump', { surah: s }));
+          l.append(row);
+        }
+        if (choices.length) {
+          l.append(el('div', 'soft small tafsir-more', tr('أضف من سورك المنزّلة', 'Add from your downloads')));
+          for (const s of choices) {
+            const row = el('button', 'choice tafsir-row queue-row'); row.type = 'button';
+            const n = el('span', 'queue-n'); n.innerHTML = ICON('i-add');
+            row.append(n, el('span', 'tafsir-name', ar() ? `سورة ${nm(s)}` : nm(s)));
+            row.addEventListener('click', () => invoke('recite_enqueue', { reciter: st.reciter, surah: s }));
+            l.append(row);
+          }
+        } else {
+          l.append(el('p', 'soft small', tr('لإضافة سور أخرى نزّلها أولًا من زر «استماع» في المصحف.', 'To add more surahs, download them first from Listen in the reader.')));
+        }
+        const foot = el('div', 'footer'); foot.append(button('action', tr('إغلاق', 'Close'), closeDialog));
+        d.append(l, foot);
+      });
+    },
   };
+})();
+
+// Tafsir editions, like the phone's TafsirLibrary: Al-Mukhtasar is built in (data/ayah), the others are
+// downloaded on request or added from a .emtafsir file. The choice is remembered per app language.
+const Tafsir = (() => {
+  const BUILT = [
+    { id: 'mukhtasar-ar', lang: 'ar', ar: 'المختصر في تفسير القرآن الكريم', en: 'Al-Mukhtasar', bytes: 0, builtIn: true },
+    { id: 'mukhtasar-en', lang: 'en', ar: 'المختصر (إنجليزي)', en: 'Al-Mukhtasar (English)', bytes: 0, builtIn: true },
+  ];
+  let list = null, busy = null, progress = null;
+  listen('tafsir-progress', (e) => { progress = e.payload; if (dialogUpdate) dialogUpdate(); });
+  const name = (e) => (ar() ? e.ar : e.en);
+  const mb = (b) => `${(b / 1e6).toFixed(1)} ${tr('ميغابايت', 'MB')}`;
+  async function refresh() { list = await invoke('tafsir_list'); return list; }
+  async function editions() {
+    const l = list ?? (await refresh());
+    const all = BUILT.concat(l.installed.map((e) => ({ ...e, builtIn: false })));
+    return all.filter((e) => e.lang === lang()).concat(all.filter((e) => e.lang !== lang()));
+  }
+  async function selected() {
+    const want = await Store.get(`tafsir_${lang()}`);
+    const all = await editions();
+    return all.find((e) => e.id === want) ?? all.find((e) => e.id === `mukhtasar-${lang()}`);
+  }
+  // { text, group } for the chosen edition, or null. `info` is the built-in data/ayah file for that surah.
+  async function text(info, s, a) {
+    const e = await selected();
+    if (e.builtIn) {
+      const t = (e.id === 'mukhtasar-ar' ? info.ar : info.en)?.[a - 1];
+      const g = info.g?.[a] ?? info.g?.[String(a)];
+      return t ? { text: t, group: g ? [g[0], g[1]] : null, edition: e } : null;
+    }
+    const r = await invoke('tafsir_get', { id: e.id, surah: s, ayah: a });
+    return r ? { text: r.text, group: r.group, edition: e } : null;
+  }
+  function source(e) {
+    if (e.id === 'mukhtasar-ar') return 'المختصر في تفسير القرآن الكريم، مركز تفسير للدراسات القرآنية';
+    if (e.id === 'mukhtasar-en') return 'Al-Mukhtasar in Interpreting the Noble Quran (Tafsir Center for Quranic Studies), via QuranEnc.com';
+    return name(e);
+  }
+  // "Tafsir: Al-Mukhtasar ▾" — opens the list; onChange re-draws whoever shows the text.
+  function chip(current, onChange) {
+    const b = button('tafsir-chip', '', () => pick(onChange));
+    b.append(el('span', '', `${tr('التفسير: ', 'Tafsir: ')}${name(current)}`));
+    b.insertAdjacentHTML('beforeend', '<svg class="icon down"><use href="#i-chevron"/></svg>');
+    return b;
+  }
+  function pick(onChange) {
+    let confirm = null, error = null;
+    const file = document.createElement('input');
+    file.type = 'file'; file.accept = '.emtafsir,.zip';
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0]; if (!f) return;
+      busy = 'import'; error = null; dialogUpdate?.();
+      try {
+        const data = Array.from(new Uint8Array(await f.arrayBuffer()));
+        const added = await invoke('tafsir_import', { data });
+        await refresh(); await Store.set(`tafsir_${added.lang}`, added.id); onChange();
+      } catch (_) { error = tr('هذا الملف ليس تفسيرًا صالحًا', 'That file is not a valid tafsir pack'); }
+      busy = null; dialogUpdate?.();
+    });
+    showDialog(async (d) => {
+      if (confirm) {
+        d.append(el('h3', '', tr(`حذف ${confirm.ar}؟`, `Delete ${confirm.en}?`)),
+          el('div', 'soft', tr(`يُحرَّر ${(confirm.bytes / 1e6).toFixed(1)} ميغابايت. يمكنك تنزيله مجددًا في أي وقت.`, `Frees ${(confirm.bytes / 1e6).toFixed(1)} MB. You can download it again any time.`)));
+        const foot = el('div', 'footer');
+        foot.append(button('action primary', tr('احذف', 'Delete'), async () => { await invoke('tafsir_delete', { id: confirm.id }); confirm = null; await refresh(); onChange(); dialogUpdate?.(); }),
+          button('action', tr('إلغاء', 'Cancel'), () => { confirm = null; dialogUpdate?.(); }));
+        d.append(foot); return;
+      }
+      const all = await editions(), cur = await selected();
+      d.replaceChildren();
+      d.append(el('h3', '', tr('اختر التفسير', 'Choose a tafsir')));
+      const l = el('div', 'list');
+      for (const e of all) {
+        const r = el('div', 'choice tafsir-row' + (e.id === cur.id ? ' selected' : ''));
+        const t = el('span', 'tafsir-name'); t.append(el('span', '', name(e)), el('small', 'soft', (e.lang === 'ar' ? tr('عربي', 'Arabic') : tr('إنجليزي', 'English')) + (!e.builtIn && e.bytes ? ` · ${mb(e.bytes)}` : '')));
+        r.append(t);
+        if (e.id === cur.id) r.insertAdjacentHTML('beforeend', ICON('i-check'));
+        if (!e.builtIn) { const del = button('icon-button', '', (ev) => { ev.stopPropagation(); confirm = e; dialogUpdate?.(); }); del.innerHTML = ICON('i-trash'); del.title = tr('حذف', 'Delete'); r.append(del); }
+        r.addEventListener('click', async () => { await Store.set(`tafsir_${lang()}`, e.id); closeDialog(); onChange(); });
+        l.append(r);
+      }
+      const more = (list ?? (await refresh())).packs;
+      if (more.length) {
+        l.append(el('div', 'soft small tafsir-more', tr('تفاسير للتنزيل', 'More tafsirs to download')));
+        for (const p of more) {
+          const r = el('button', 'choice tafsir-row download'); r.type = 'button';
+          const t = el('span', 'tafsir-name'); t.append(el('span', '', name(p)), el('small', 'soft', mb(p.bytes)));
+          const going = busy === p.id;
+          r.append(t, el('b', 'accent', going ? `${Math.round(((progress?.id === p.id ? progress.done : 0) / p.bytes) * 100)}%` : tr('تنزيل', 'Download')));
+          r.disabled = !!busy;
+          r.addEventListener('click', async () => {
+            busy = p.id; progress = null; error = null; dialogUpdate?.();
+            try { await invoke('tafsir_download', { id: p.id }); await refresh(); await Store.set(`tafsir_${lang()}`, p.id); onChange(); }
+            catch (_) { error = tr('تعذّر التنزيل. تحقّق من الاتصال وحاول مجددًا.', 'Couldn’t download. Check your connection and try again.'); }
+            busy = null; dialogUpdate?.();
+          });
+          l.append(r);
+        }
+      }
+      d.append(l);
+      if (error) d.append(el('div', 'tafsir-error', error));
+      const add = button('action', busy === 'import' ? tr('جارٍ الإضافة…', 'Adding…') : tr('إضافة تفسير من ملف', 'Add a tafsir from a file'), () => file.click());
+      add.disabled = !!busy;
+      const foot = el('div', 'footer'); foot.append(add, button('action', tr('إغلاق', 'Close'), closeDialog));
+      d.append(foot);
+    });
+  }
+  return { text, chip, source };
 })();
 
 const arabicDigits = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
@@ -122,7 +292,9 @@ const Pages = {
       const recitersCard = el('button', 'glass q-link'); recitersCard.type = 'button'; recitersCard.innerHTML = ICON('i-wave'); recitersCard.append(el('span', '', tr('القرّاء', 'Reciters')));
       recitersCard.addEventListener('click', () => reciterDialog());
       pair.append(saved, recitersCard);
-      side.append(search, card, listenCard, pair);
+      const khatmahCard = el('button', 'glass q-link'); khatmahCard.type = 'button'; khatmahCard.innerHTML = ICON('i-group'); khatmahCard.append(el('span', '', tr('الختمة', 'Khatmah')));
+      khatmahCard.addEventListener('click', () => Pages.khatmah.open());
+      side.append(search, card, listenCard, khatmahCard, pair);
       if (marks.length) {
         side.append(el('div', 'list-group', tr('علاماتك', 'Your marks')));
         const chips = el('div', 'chips');
@@ -379,8 +551,19 @@ const Pages = {
       const verse = el('div', 'quran', c.verses[a - 1].text); verse.dir = 'rtl'; verse.lang = 'ar';
       body.append(verse);
       if (!ar() && info.tr?.[a - 1]) body.append(el('p', '', info.tr[a - 1]));
-      const tafsir = (ar() ? info.ar : info.en)?.[a - 1];
-      if (tafsir) body.append(el('h4', '', tr('التفسير', 'Explanation')), el('p', '', tafsir));
+      const t = await Tafsir.text(info, s, a);
+      const box = el('div', 'tafsir-box');
+      box.append(el('h4', '', tr('التفسير', 'Explanation')));
+      const redraw = () => { if (panel && panel.s === s && panel.a === a) showAyah(s, a); };
+      const current = t?.edition ?? (await Tafsir.text({ ar: [''], en: [''] }, s, a))?.edition;
+      if (t) {
+        box.append(Tafsir.chip(t.edition, redraw));
+        if (t.group && t.group[0] !== t.group[1]) box.append(el('div', 'soft small', ar() ? `تفسير الآيات ${t.group[0]}–${t.group[1]} معًا` : `Explains ayat ${t.group[0]}–${t.group[1]} together`));
+        box.append(el('p', '', t.text), el('div', 'soft small tafsir-source', Tafsir.source(t.edition)));
+      } else {
+        box.append(Tafsir.chip(current ?? { ar: 'المختصر', en: 'Al-Mukhtasar' }, redraw), el('p', 'soft', tr('لا يوجد تفسير لهذه الآية في هذا التفسير.', 'This tafsir has nothing for this ayah.')));
+      }
+      body.append(box);
       p.append(head, body);
     }
 
@@ -846,6 +1029,365 @@ const Pages = {
   })(),
 
   // ------------------------------------------------------------------ Calendar
+  // ------------------------------------------------------------------ Khatmah (the phone's GroupKhatmahScreens)
+  // A juz belongs to whoever took it first until they let it go (the Rust side enforces it; this only shows it).
+  khatmah: (() => {
+    const OPENING = ['الٓمٓ', 'سَيَقُولُ', 'تِلْكَ ٱلرُّسُلُ', 'لَن تَنَالُوا', 'وَٱلْمُحْصَنَـٰتُ', 'لَا يُحِبُّ ٱللَّهُ', 'وَإِذَا سَمِعُوا', 'وَلَوْ أَنَّنَا', 'قَالَ ٱلْمَلَأُ', 'وَٱعْلَمُوا', 'يَعْتَذِرُونَ', 'وَمَا مِن دَآبَّةٍ', 'وَمَآ أُبَرِّئُ', 'رُبَمَا', 'سُبْحَـٰنَ ٱلَّذِىٓ', 'قَالَ أَلَمْ', 'ٱقْتَرَبَ', 'قَدْ أَفْلَحَ', 'وَقَالَ ٱلَّذِينَ', 'أَمَّنْ خَلَقَ', 'ٱتْلُ مَآ أُوحِىَ', 'وَمَن يَقْنُتْ', 'وَمَا لِىَ', 'فَمَنْ أَظْلَمُ', 'إِلَيْهِ يُرَدُّ', 'حمٓ', 'قَالَ فَمَا خَطْبُكُم', 'قَدْ سَمِعَ ٱللَّهُ', 'تَبَـٰرَكَ ٱلَّذِى', 'عَمَّ'];
+    let view = { kind: 'list' }, g = null, tab = 'juz', sel = 1, banner = null, bannerTimer = 0, syncTimer = 0, copied = false, statsMine = true;
+    const root = () => $('khatmah');
+    const mascot = (a, size, ring) => { const i = el('img', 'mascot' + (ring ? ' ring' : '')); i.src = `img/mascot/${((a % 12) + 12) % 12}.webp`; i.alt = ''; i.style.width = i.style.height = `calc(var(--u) * ${size})`; return i; };
+    const members = (n) => (!ar() ? (n === 1 ? '1 member' : `${n} members`) : n === 1 ? 'عضو واحد' : n === 2 ? 'عضوان' : n <= 10 ? `${n} أعضاء` : `${n} عضواً`);
+    const whenLabel = (at) => { const d = new Date(at); const t = new Date(); return d.toDateString() === t.toDateString() ? tr('اليوم', 'Today') : d.toLocaleDateString(ar() ? 'ar' : 'en', { day: 'numeric', month: 'short' }); };
+    const holder = (j) => g.juz[j - 1];
+    const memberOf = (id) => g.members.find((m) => m.id === id);
+    const nameOf = (id) => memberOf(id)?.name ?? tr('عضو غادر المجموعة', 'a member who left');
+    const active = () => g.members.filter((m) => m.active);
+    const done = () => g.juz.filter((j) => j.state === 'Done').length;
+    const reading = () => g.juz.filter((j) => j.state === 'Reading').length;
+
+    function say(text) {
+      banner = text; clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => { banner = null; root().querySelector('.k-banner')?.classList.remove('show'); }, 4200);
+      const b = root().querySelector('.k-banner'); if (b) { b.textContent = text; b.classList.add('show'); }
+    }
+
+    function head(title, sub, actions) {
+      const h = el('header', 'page-head row-head');
+      const b = el('button', 'm-tool glassy'); b.type = 'button'; b.innerHTML = '<svg class="icon back-arrow"><use href="#i-back"/></svg>';
+      b.addEventListener('click', () => { if (view.kind === 'group' && tab !== 'juz') { tab = 'juz'; draw(); } else back(); });
+      const box = el('div', ''); box.append(el('h1', '', title)); if (sub) box.append(el('span', 'soft', sub));
+      h.append(b, box); if (actions) h.append(actions);
+      return h;
+    }
+    function back() { if (view.kind === 'list') go('quran'); else { view = { kind: 'list' }; stopSync(); draw(); } }
+
+    // ---------------------------------------------------------------- list
+    async function drawList() {
+      const o = await invoke('khatmah_overview');
+      const page = el('div', 'k-page');
+      page.append(head(tr('الختمة', 'Khatmah'), tr('اختموا القرآن معًا، جزءًا جزءًا', "Read the Qur'an together, juz by juz")));
+      const body = el('div', 'k-body');
+      const mine = el('div', 'glass k-panel');
+      mine.append(actionRow('i-book', tr('ختمتي', 'My khatmah'), '', () => { view = { kind: 'mine' }; draw(); }));
+      body.append(mine);
+      if (o.groups.length) {
+        body.append(el('div', 'list-group', tr('مجموعاتك', 'Your groups')));
+        const p = el('div', 'glass k-panel');
+        o.groups.forEach((x) => p.append(actionRow('i-group', x.name, `${x.done}/30 · ${members(x.members)}`, () => openGroup(x.id))));
+        body.append(p);
+      } else {
+        const intro = el('div', 'k-intro');
+        const c = el('div', 'k-cluster'); [1, 6, 7].forEach((a) => c.append(mascot(a, 34)));
+        intro.append(c, el('p', 'soft', tr('أنشئ مجموعة وأرسل الدعوة لأصدقائك، وليأخذ كلٌّ منكم جزءًا. ترون من يقرأ ماذا، ومتى يكتمل القرآن كله.', 'Make a group, send the invite to your friends, and take a juz each. You see who is reading what, and when the whole Qur’an is finished.')));
+        body.append(intro);
+      }
+      const acts = el('div', 'glass k-panel');
+      acts.append(actionRow('i-add', tr('إنشاء مجموعة', 'Create a group'), '', () => profileDialog(false, o)), actionRow('i-group-add', tr('الانضمام بكود', 'Join with a code'), '', () => profileDialog(true, o)));
+      body.append(acts);
+      page.append(body);
+      root().replaceChildren(page);
+    }
+    function actionRow(icon, title, value, onClick) {
+      const r = el('button', 'k-action'); r.type = 'button';
+      r.innerHTML = ICON(icon); r.append(el('span', 'k-action-title', title));
+      if (value) r.append(el('span', 'soft', value));
+      r.addEventListener('click', onClick);
+      return r;
+    }
+
+    function profileDialog(join, o) {
+      let first = '', name = o.name ?? '', avatar = o.avatar ?? 1, error = null;
+      showDialog((d) => {
+        d.append(el('h3', '', join ? tr('الانضمام لمجموعة', 'Join a group') : tr('إنشاء مجموعة', 'Create a group')));
+        const f1 = document.createElement('input'); f1.type = 'text'; f1.placeholder = join ? tr('كود الدعوة', 'Invite code') : tr('اسم المجموعة', 'Group name'); f1.value = first;
+        f1.addEventListener('input', () => { first = f1.value; });
+        const row1 = el('div', 'k-field'); row1.append(f1);
+        if (join) { const p = button('icon-button', '', async () => { try { first = (await navigator.clipboard.readText()).trim(); f1.value = first; } catch (_) {} }); p.innerHTML = ICON('i-paste'); p.title = tr('لصق', 'Paste'); row1.append(p); }
+        const f2 = document.createElement('input'); f2.type = 'text'; f2.placeholder = tr('اسمك', 'Your name'); f2.value = name; f2.addEventListener('input', () => { name = f2.value; });
+        const pick = el('div', 'k-mascots');
+        for (let i = 0; i < 12; i++) { const b = button('k-mascot' + (i === avatar ? ' on' : ''), '', () => { avatar = i; dialogUpdate(); }); b.append(mascot(i, 42)); pick.append(b); }
+        d.append(row1, f2, el('div', 'soft small', tr('صورتك', 'Your avatar')), pick);
+        if (error) d.append(el('div', 'tafsir-error', error));
+        const foot = el('div', 'footer');
+        foot.append(button('action primary', join ? tr('انضمام', 'Join') : tr('إنشاء', 'Create'), async () => {
+          if (!first.trim()) { error = join ? tr('الصق كود الدعوة', 'Paste the invite code') : tr('اكتب اسمًا للمجموعة', 'Give the group a name'); dialogUpdate(); return; }
+          if (!name.trim()) { error = tr('اكتب اسمك', 'Write your name'); dialogUpdate(); return; }
+          try {
+            const id = join ? await invoke('khatmah_join', { invite: first.trim(), myName: name.trim(), avatar }) : await invoke('khatmah_create', { name: first.trim(), myName: name.trim(), avatar });
+            closeDialog(); openGroup(id);
+          } catch (_) { error = tr('الكود غير صالح أو ناقص', 'That code is damaged or cut off'); dialogUpdate(); }
+        }), button('action', tr('إلغاء', 'Cancel'), closeDialog));
+        d.append(foot);
+        setTimeout(() => (first ? f2 : f1).focus(), 0);
+      });
+    }
+
+    // ---------------------------------------------------------------- one group
+    async function openGroup(id) {
+      view = { kind: 'group', id }; tab = 'juz'; copied = false;
+      g = await invoke('khatmah_group', { id });
+      if (!g) { view = { kind: 'list' }; draw(); return; }
+      const mineReading = g.juz.find((j) => j.state === 'Reading' && j.by === g.me);
+      sel = mineReading?.n ?? g.juz.find((j) => j.state === 'None')?.n ?? 1;
+      draw(); startSync();
+    }
+    function stopSync() { clearTimeout(syncTimer); syncTimer = 0; }
+    // Live while the group is open: now and every 20 s (the phone's rhythm), and right after I change a juz.
+    function startSync() {
+      stopSync();
+      const tick = async () => {
+        if (view.kind !== 'group' || current !== 'khatmah') return;
+        const id = view.id, r = await invoke('khatmah_sync', { id });
+        if (view.kind !== 'group' || view.id !== id) return;
+        if (r?.ended) { say(tr('أنهى صاحب المجموعة الختمة للجميع', 'The creator ended this group for everyone')); view = { kind: 'list' }; draw(); return; }
+        if (r?.changed) { g = await invoke('khatmah_group', { id }); draw(); if (r.news.length) say(r.news.length === 1 ? r.news[0] : r.news[0] + tr(' وغيره', ' and more')); }
+        syncTimer = setTimeout(tick, 20000);
+      };
+      tick();
+    }
+    async function change(list) {
+      const refused = await invoke('khatmah_mark', { id: g.id, changes: list });
+      g = await invoke('khatmah_group', { id: g.id }); copied = false;
+      if (refused.length) say(tr(`الجزء ${refused[0]} محجوز`, `Juz ${refused[0]} is already taken`));
+      return refused.length === 0;
+    }
+    function celebrate(j) {
+      const complete = done() === 30;
+      showDialog((d) => {
+        d.append(el('h3', '', complete ? tr('تمّت الختمة', 'The khatmah is complete') : tr(`أتممتَ الجزء ${j}`, `Juz ${j} finished`)),
+          el('div', 'soft', complete ? tr('ختمتم القرآن كله معًا. تقبّل الله منكم جميعًا.', 'Your group finished the whole Qur’an. May Allah accept it from all of you.') : tr('تقبّل الله منك.', 'May Allah accept it from you.')));
+        const foot = el('div', 'footer'); foot.append(button('action primary', tr('تم', 'Done'), closeDialog)); d.append(foot);
+      });
+    }
+
+    function drawGroup() {
+      const page = el('div', 'k-page k-group');
+      const shell = el('div', 'k-tab k-' + tab);
+      if (tab === 'juz') juzTab(shell); else if (tab === 'friends') friendsTab(shell); else statsTab(shell);
+      const dock = el('nav', 'glass k-dock');
+      [['juz', 'i-grid', tr('الأجزاء', 'Juz')], ['friends', 'i-group', tr('الأصدقاء', 'Friends')], ['stats', 'i-chart', tr('الإحصائيات', 'Stats')]].forEach(([k, icon, label]) => {
+        const b = button('k-dock-item' + (k === tab ? ' on' : ''), '', () => { tab = k; draw(); });
+        b.innerHTML = ICON(icon); b.append(el('span', '', label)); dock.append(b);
+      });
+      const ban = el('div', 'glass k-banner' + (banner ? ' show' : ''), banner ?? '');
+      page.append(shell, dock, ban);
+      root().replaceChildren(page);
+      if (tab === 'juz') placeShelf(false);
+    }
+
+    function juzTab(shell) {
+      const plus = g.me ? (() => { const b = button('m-tool glassy', '', markDialog); b.innerHTML = ICON('i-add'); b.title = tr('حجز الأجزاء وتعليمها', 'Take or mark juz'); return b; })() : null;
+      shell.append(head(g.name, `${members(active().length)} · ${tr(`أُتمّ ${done()} من ٣٠`, `${done()} of 30 finished`)}`, plus));
+      const hero = el('div', 'k-hero'); hero.dataset.juz = sel; heroFill(hero); shell.append(hero);
+      const shelf = el('div', 'k-shelf'); const row = el('div', 'k-shelf-row');
+      for (let j = 1; j <= 30; j++) row.append(spine(j));
+      shelf.append(row); shell.append(shelf);
+      let raf = 0;
+      shelf.addEventListener('scroll', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => placeShelf(true)); }, { passive: true });
+      shelf.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); shelf.scrollBy({ left: (ar() ? -1 : 1) * e.deltaY, behavior: 'smooth' }); } }, { passive: false });
+    }
+    function heroFill(hero) {
+      const j = sel, h = holder(j), mine = h.by && h.by === g.me, isReading = h.state === 'Reading';
+      hero.replaceChildren();
+      hero.append(el('div', 'k-hero-label soft', tr(`الجزء ${j}`, `JUZ ${j}`)));
+      const w = el('div', 'k-hero-word quran', OPENING[j - 1]); w.dir = 'rtl'; hero.append(w);
+      const line = el('div', 'k-hero-who');
+      if (h.by && !mine) line.append(mascot(memberOf(h.by)?.avatar ?? 0, 26));
+      line.append(el('span', 'soft', !h.by ? tr('متاح. إن أخذته صار لك حتى تتخلّى عنه.', 'Free. Take it and it is yours until you let it go.') : mine && isReading ? tr('أنت تقرأ هذا الجزء', 'You are reading this juz') : mine ? tr('أتممتَ هذا الجزء', 'You finished this juz') : isReading ? tr(`${nameOf(h.by)} يقرؤه`, `${nameOf(h.by)} is reading it`) : tr(`${nameOf(h.by)} أتمّه`, `${nameOf(h.by)} finished it`)));
+      hero.append(line);
+      const acts = el('div', 'k-hero-actions');
+      if (g.me && !h.by) acts.append(button('action primary', tr('سأقرأ هذا الجزء', 'I will read this juz'), async () => { if (await change([[j, 'reading']])) draw(); }));
+      if (mine && isReading) acts.append(button('action primary', tr('أتممته', 'I finished it'), async () => { if (await change([[j, 'done']])) { draw(); celebrate(j); } }));
+      const two = el('div', 'k-hero-two');
+      two.append(button('action', tr('افتحه في المصحف', 'Open in muṣḥaf'), () => openJuz(j)));
+      if (mine) two.append(button('action', tr('تخلَّ عنه', 'Let it go'), async () => { await change([[j, 'none']]); draw(); }));
+      acts.append(two); hero.append(acts);
+    }
+    function spine(j) {
+      const h = holder(j), mine = h.by && h.by === g.me, isReading = h.state === 'Reading';
+      const cls = !h.by ? 'free' : mine && isReading ? 'mine-reading' : mine ? 'mine-done' : isReading ? 'other-reading' : 'other-done';
+      const b = el('button', 'k-spine ' + cls); b.type = 'button'; b.dataset.juz = j;
+      const top = el('span', 'k-spine-top');
+      if (mine) top.innerHTML = ICON(isReading ? 'i-book' : 'i-check'); else if (h.by) top.append(mascot(memberOf(h.by)?.avatar ?? 0, 26));
+      // The opening words, written down the spine: the whole line turned on its side, as on the phone.
+      const word = el('span', 'k-spine-word'); const w = el('span', 'quran', OPENING[j - 1]); w.dir = 'rtl'; word.append(w);
+      b.append(top, el('span', 'k-band'), word, el('span', 'k-band'), el('span', 'k-spine-n', String(j)));
+      b.addEventListener('click', () => { sel = j; centre(j, true); });
+      return b;
+    }
+    function centre(j, smooth) {
+      const shelf = root().querySelector('.k-shelf'), s = shelf?.querySelector(`[data-juz="${j}"]`); if (!s) return;
+      // By screen positions, so it works the same in Arabic (right-to-left scrolling) and English.
+      const r = s.getBoundingClientRect(), sr = shelf.getBoundingClientRect();
+      shelf.scrollBy({ left: r.left + r.width / 2 - (sr.left + sr.width / 2), behavior: smooth ? 'smooth' : 'auto' });
+    }
+    // The volume nearest the middle rises and glows, its neighbours lift a little (the phone's smoothstep lift).
+    function placeShelf(fromScroll) {
+      const shelf = root().querySelector('.k-shelf'); if (!shelf) return;
+      if (!fromScroll) { centre(sel, false); }
+      const mid = shelf.getBoundingClientRect().left + shelf.clientWidth / 2;
+      let best = sel, bestD = 1e9;
+      shelf.querySelectorAll('.k-spine').forEach((s) => {
+        const r = s.getBoundingClientRect(), c = r.left + r.width / 2;
+        const d = Math.abs(c - mid) / (r.width + 10);
+        const f = Math.max(0, Math.min(1, 1 - d / 2.4)), e = f * f * (3 - 2 * f);
+        s.style.transform = `translateY(${-e * 30}px) scale(${1 + 0.2 * e}, ${1 + 0.28 * e})`;
+        s.style.opacity = String(0.55 + 0.45 * e);
+        s.style.zIndex = String(Math.round(e * 10));
+        if (Math.abs(c - mid) < bestD) { bestD = Math.abs(c - mid); best = Number(s.dataset.juz); }
+      });
+      if (fromScroll && best !== sel) {
+        const up = best > sel; sel = best;
+        const hero = root().querySelector('.k-hero'); if (!hero) return;
+        hero.classList.remove('up', 'down'); void hero.offsetWidth; hero.classList.add(up ? 'up' : 'down');
+        heroFill(hero);
+      }
+    }
+    function openJuz(j) { const [s, a] = JUZ[j - 1]; go('quran'); Pages.quran.open(s, a); }
+
+    function markDialog() {
+      const free = g.juz.filter((j) => !j.by).map((j) => j.n);
+      const mineReading = g.juz.filter((j) => j.by === g.me && j.state === 'Reading').map((j) => j.n);
+      const take = new Set(), finish = new Set();
+      showDialog((d) => {
+        d.append(el('h3', '', tr('حجز الأجزاء وتعليمها', 'Take or mark juz')));
+        const chips = (list, set) => { const c = el('div', 'k-chips'); list.forEach((n) => c.append(button('k-chip' + (set.has(n) ? ' on' : ''), String(n), () => { set.has(n) ? set.delete(n) : set.add(n); dialogUpdate(); }))); return c; };
+        if (mineReading.length) d.append(el('div', 'soft small', tr('أتممتُ', 'I finished')), chips(mineReading, finish));
+        d.append(el('div', 'soft small', tr('سأقرأ (الأجزاء المتاحة)', 'I will read (free juz)')));
+        d.append(free.length ? chips(free, take) : el('p', '', tr('كل الأجزاء محجوزة.', 'Every juz is taken.')));
+        const foot = el('div', 'footer');
+        foot.append(button('action primary', tr('حفظ', 'Save'), async () => {
+          closeDialog();
+          const ok = await change([...[...take].map((n) => [n, 'reading']), ...[...finish].map((n) => [n, 'done'])]);
+          draw();
+          if (ok && take.size) say(tr('حُجزت أجزاؤك', 'Your juz are kept for you'));
+          if (finish.size) celebrate(Math.max(...finish));
+        }), button('action', tr('إلغاء', 'Cancel'), closeDialog));
+        d.append(foot);
+      });
+    }
+
+    function friendsTab(shell) {
+      shell.append(head(tr('الأصدقاء', 'Friends'), g.name));
+      const body = el('div', 'k-body');
+      const inv = el('div', 'glass k-card');
+      const top = el('div', 'k-row');
+      const cl = el('div', 'k-cluster'); const avs = active().map((m) => m.avatar); (avs.length < 3 ? avs.concat([1, 6, 7].slice(0, 3 - avs.length)) : avs).slice(0, 3).forEach((a) => cl.append(mascot(a, 40)));
+      const t = el('div', 'k-grow'); t.append(el('b', 'k-title', tr('ادعُ أصدقاءك', 'Invite friends')), el('span', 'soft', copied ? tr('تم نسخ الدعوة، أرسلها لهم', 'Invite copied, send it to them') : tr('ينضمّون بها ويأخذون من الأجزاء المتاحة', 'They join with it and take juz from the free ones')));
+      top.append(cl, t); inv.append(top);
+      const copy = async (withWords) => {
+        const code = await invoke('khatmah_invite', { id: g.id }); if (!code) return;
+        const text = withWords ? (ar() ? `انضم إلى ختمتنا «${g.name}» في تطبيق عمران. الصق هذا الكود في القرآن ← الختمة ← الانضمام بكود:\n${code}` : `Join our khatmah “${g.name}” in Emran. Paste this in Quran > Khatmah > Join with a code:\n${code}`) : code;
+        try { await navigator.clipboard.writeText(text); copied = true; draw(); } catch (_) {}
+      };
+      inv.append(button('action primary', tr('نسخ رسالة الدعوة', 'Copy the invite message'), () => copy(true)), button('action', copied ? tr('تم النسخ', 'Copied') : tr('نسخ الكود فقط', 'Copy the code only'), () => copy(false)));
+      body.append(inv);
+      // Recent finishes: one line per friend per day, newest first.
+      const groups = {};
+      g.juz.filter((j) => j.state === 'Done').forEach((j) => { const k = `${j.by}|${new Date(j.at).toDateString()}`; (groups[k] ??= []).push(j); });
+      const news = Object.values(groups).map((list) => { const by = list[0].by, js = list.map((x) => x.n).sort((a, b) => a - b).join(ar() ? '، ' : ', '); return { m: memberOf(by), at: Math.max(...list.map((x) => x.at)), text: ar() ? (list.length === 1 ? `${nameOf(by)} أتمّ الجزء ${js}` : `${nameOf(by)} أتمّ الأجزاء ${js}`) : `${nameOf(by)} finished juz ${js}` }; }).sort((a, b) => b.at - a.at).slice(0, 3);
+      if (news.length) {
+        body.append(el('div', 'list-group', tr('آخر الأخبار', 'Latest')));
+        const c = el('div', 'glass k-card');
+        news.forEach((n) => { const r = el('div', 'k-row k-news'); if (n.m) r.append(mascot(n.m.avatar, 30)); r.append(el('span', 'k-grow', n.text), el('span', 'soft small', whenLabel(n.at))); c.append(r); });
+        body.append(c);
+      }
+      body.append(el('div', 'list-group', tr(`الترتيب (${active().length})`, `Leaderboard (${active().length})`)));
+      const board = el('div', 'glass k-panel');
+      active().slice().sort((a, b) => b.done - a.done || a.name.localeCompare(b.name)).forEach((m, rank) => {
+        const r = el('div', 'k-leader');
+        r.append(el('span', 'k-medal m' + Math.min(rank, 3), String(rank + 1)), mascot(m.avatar, 44, m.id === g.me));
+        const t = el('div', 'k-grow'); t.append(el('b', '', m.id === g.me ? tr(`${m.name} (أنت)`, `${m.name} (you)`) : m.name), el('span', 'soft small', m.reading.length ? tr(`يقرأ الجزء ${m.reading.join('، ')}`, `Reading juz ${m.reading.join(', ')}`) : tr('لا يقرأ جزءاً الآن', 'Not reading now')));
+        const n = el('div', 'k-count'); n.append(el('b', '', String(m.done)), el('span', 'soft small', tr('أتمّ', 'finished')));
+        r.append(t, n); board.append(r);
+      });
+      body.append(board);
+      const leaveRow = el('div', 'k-leave');
+      leaveRow.append(button('action', tr('مغادرة المجموعة', 'Leave this group'), () => confirmDialog(tr(`مغادرة «${g.name}»؟`, `Leave “${g.name}”?`), tr('تغادر نهائيًا. الأجزاء التي تقرؤها تعود للمجموعة، والأجزاء التي أتممتها تبقى مكتملة.', 'You leave for good. The juz you are reading go back to the group; the juz you finished stay finished.'), tr('مغادرة', 'Leave'), async () => { try { await invoke('khatmah_leave', { id: g.id }); back(); } catch (_) { say(tr('لا يوجد اتصال. حاول مرة أخرى', 'No connection. Try again')); } })));
+      if (g.owner) leaveRow.append(button('action', tr('إنهاء للجميع', 'End for everyone'), () => confirmDialog(tr(`إنهاء «${g.name}» للجميع؟`, `End “${g.name}” for everyone?`), tr('تُحذف المجموعة وتقدّم الجميع، ولا يمكن التراجع.', 'The group and everyone’s progress are deleted, for everyone. This cannot be undone.'), tr('إنهاء للجميع', 'End for everyone'), async () => { try { await invoke('khatmah_end', { id: g.id }); back(); } catch (_) { say(tr('تعذّر الإنهاء. تأكّد من الاتصال', 'Couldn’t end it. Check the connection')); } })));
+      body.append(leaveRow);
+      shell.append(body);
+    }
+    function confirmDialog(title, sub, yes, onYes) {
+      showDialog((d) => { d.append(el('h3', '', title), el('div', 'soft', sub)); const f = el('div', 'footer'); f.append(button('action primary', yes, () => { closeDialog(); onYes(); }), button('action', tr('إلغاء', 'Cancel'), closeDialog)); d.append(f); });
+    }
+
+    function ringSvg(doneN, total, size) {
+      const r = 42, c = 2 * Math.PI * r, f = (doneN / Math.max(1, total)) * c;
+      const w = el('div', 'k-ring'); w.style.width = w.style.height = `calc(var(--u) * ${size})`;
+      w.innerHTML = `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" class="k-ring-b"/><circle cx="50" cy="50" r="${r}" class="k-ring-f" stroke-dasharray="${f} ${c}"/></svg><b>${doneN}</b>`;
+      return w;
+    }
+    function statsTab(shell) {
+      shell.append(head(tr('الإحصائيات', 'Statistics'), g.name));
+      const body = el('div', 'k-body');
+      if (g.me) {
+        const seg = el('div', 'k-seg');
+        [['you', tr('أنت', 'You')], ['group', tr('المجموعة', 'Group')]].forEach(([k, l]) => seg.append(button((k === 'you') === statsMine ? 'on' : '', l, () => { statsMine = k === 'you'; draw(); })));
+        body.append(seg);
+      }
+      const who = statsMine && g.me ? g.me : null;
+      const dn = who ? (memberOf(who)?.done ?? 0) : done(), rd = who ? (memberOf(who)?.reading.length ?? 0) : reading();
+      const c1 = el('div', 'glass k-card k-row');
+      const t = el('div', ''); t.append(el('span', 'soft', who ? tr('تقدّمك', 'Your progress') : tr('تقدّم المجموعة', 'Group progress')), el('b', 'k-big', `⁦${dn} / 30⁩`), el('span', 'soft small', tr(`${rd} قيد القراءة الآن`, `${rd} reading now`)));
+      c1.append(ringSvg(dn, 30, 84), t); body.append(c1);
+      // Completion trend: cumulative finished juz per day, last 7 days.
+      const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(23, 59, 59, 999); d.setDate(d.getDate() - (6 - i)); return d; });
+      const doneAt = g.juz.filter((j) => j.state === 'Done' && (!who || j.by === who)).map((j) => j.at);
+      const vals = days.map((d) => doneAt.filter((a) => a <= d.getTime()).length), top = Math.max(4, ...vals);
+      const pts = vals.map((v, i) => [ar() ? 300 - i * 50 : i * 50, 80 - (v / top) * 76]);
+      const c2 = el('div', 'glass k-card');
+      c2.append(el('b', 'k-title', tr('مسار الإتمام', 'Completion trend')), el('span', 'soft small', tr('الأجزاء المُتمّة خلال آخر ٧ أيام', 'Finished juz over the last 7 days')));
+      const chart = el('div', 'k-chart');
+      chart.innerHTML = `<svg viewBox="-6 -6 312 92" preserveAspectRatio="none"><path class="k-grid" d="M0 0H300M0 40H300M0 80H300"/><path class="k-area" d="M${pts[0][0]} 80 ${pts.map((p) => `L${p[0]} ${p[1]}`).join(' ')} L${pts[6][0]} 80Z"/><path class="k-line" d="${pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ')}"/>${pts.map((p) => `<path class="k-pt" d="M${p[0]} ${p[1]}h0"/>`).join('')}</svg>`;
+      const labels = el('div', 'k-chart-labels'); days.filter((_, i) => i % 2 === 0).forEach((d) => labels.append(el('span', 'soft small', d.toLocaleDateString(ar() ? 'ar' : 'en', { day: 'numeric', month: 'short' }))));
+      c2.append(chart, labels); body.append(c2);
+      const c3 = el('div', 'glass k-card k-row');
+      const free = 30 - done() - reading(), parts = [[done(), 1], [reading(), 0.45], [free, 0.14]];
+      let start = 0; const r = 40, circ = 2 * Math.PI * r;
+      const donut = el('div', 'k-ring'); donut.style.width = donut.style.height = 'calc(var(--u) * 84)';
+      donut.innerHTML = `<svg viewBox="0 0 100 100" style="transform:rotate(-90deg)">${parts.map(([n, a]) => { const len = (n / 30) * circ; const s = `<circle cx="50" cy="50" r="${r}" fill="none" stroke="rgb(255 255 255 / ${a})" stroke-width="14" stroke-dasharray="${len} ${circ}" stroke-dashoffset="${-start}"/>`; start += len; return s; }).join('')}</svg>`;
+      const legend = el('div', 'k-legend');
+      legend.append(el('b', 'k-title', tr('حسب الحالة', 'By status')));
+      [[1, tr('أُتمّ', 'Finished'), done()], [0.45, tr('قيد القراءة', 'Reading'), reading()], [0.2, tr('متاح', 'Free'), free]].forEach(([a, l, n]) => { const row = el('div', 'k-legend-row'); const dot = el('span', 'k-dot'); dot.style.background = `rgb(255 255 255 / ${a})`; row.append(dot, el('span', 'soft', l), el('b', '', String(n))); legend.append(row); });
+      c3.append(donut, legend); body.append(c3);
+      shell.append(body);
+    }
+
+    // ---------------------------------------------------------------- my own khatmah, from how far I read in the muṣḥaf
+    async function drawMine() {
+      const last = await Store.get('lastRead');
+      const starts = await Promise.all(JUZ.map(([s, a]) => Pages.quran.pageInfo(s, a).then((p) => p.page)));
+      const at = last ? (await Pages.quran.pageInfo(last.s, last.a)).page : 0;
+      const prog = starts.map((p, i) => { const end = (starts[i + 1] ?? 605) - 1; return Math.max(0, Math.min(1, (at - p + 1) / (end - p + 1))); });
+      const dn = prog.filter((x) => x >= 0.999).length, rd = prog.filter((x) => x > 0 && x < 0.999).length;
+      const page = el('div', 'k-page');
+      page.append(head(tr('ختمتي', 'My khatmah'), tr('قراءتك أنت في المصحف، جزءًا جزءًا', 'Your own reading of the muṣḥaf, juz by juz')));
+      const body = el('div', 'k-body');
+      const c = el('div', 'glass k-card k-row'); const t = el('div', ''); t.append(el('span', 'soft', tr('تقدّمك', 'Your progress')), el('b', 'k-big', `⁦${dn} / 30⁩`), el('span', 'soft small', tr(`${rd} قيد القراءة`, `${rd} in progress`)));
+      c.append(ringSvg(dn, 30, 84), t); body.append(c);
+      body.append(el('div', 'list-group', tr('الأجزاء الثلاثون', 'The 30 juz')));
+      const grid = el('div', 'k-mine-grid');
+      prog.forEach((p, i) => {
+        const full = p >= 0.999, started = p > 0;
+        const card = el('button', 'k-mine' + (full ? ' full' : started ? ' started' : '')); card.type = 'button';
+        card.append(el('span', 'soft small', String(i + 1)));
+        const w = el('span', 'quran k-mine-word', OPENING[i]); w.dir = 'rtl'; card.append(w);
+        card.append(el('span', 'soft small', full ? tr('مكتمل', 'Finished') : started ? `${Math.round(p * 100)}%` : tr('لم يبدأ', 'Not started')));
+        if (started && !full) { const bar = el('span', 'k-mine-bar'); bar.style.width = `${p * 100}%`; card.append(bar); }
+        card.addEventListener('click', () => openJuz(i + 1));
+        grid.append(card);
+      });
+      body.append(grid, el('p', 'soft small k-center', tr('اضغط على جزء لتفتحه في المصحف.', 'Tap a juz to open it in the muṣḥaf.')));
+      page.append(body);
+      root().replaceChildren(page);
+    }
+
+    function draw() { if (view.kind === 'group') drawGroup(); else if (view.kind === 'mine') drawMine(); else drawList(); }
+    listen('khatmah-changed', async (e) => { if (current !== 'khatmah') return; if (view.kind === 'group' && view.id === e.payload) { g = await invoke('khatmah_group', { id: view.id }); if (g) draw(); } else if (view.kind === 'list') draw(); });
+    return { show: () => { draw(); if (view.kind === 'group') startSync(); }, refresh: () => draw(), open: () => { view = { kind: 'list' }; go('khatmah'); } };
+  })(),
+
   calendar: (() => {
     let year = null, month = null, hijriLead = null;
     const NAMES = { new_year: ['رأس السنة الهجرية', 'Islamic New Year'], ashura: ['يوم عاشوراء', 'Ashura'], ramadan: ['بداية رمضان', 'Start of Ramadan'], eid_fitr: ['عيد الفطر', 'Eid al-Fitr'], arafah: ['يوم عرفة', 'Day of Arafah'], eid_adha: ['عيد الأضحى', 'Eid al-Adha'] };

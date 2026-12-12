@@ -2,8 +2,11 @@
 
 mod audio;
 mod hadith;
+mod khatmah;
 mod mushaf;
 mod recite;
+mod tafsir;
+mod update;
 mod settings;
 mod tajweed;
 
@@ -660,6 +663,22 @@ fn recite_play(shared: State<Shared>, reciter: String, surah: u16, ayah: u16) ->
 }
 
 #[tauri::command]
+fn recite_enqueue(shared: State<Shared>, reciter: String, surah: u16) -> Result<(), String> {
+    let r = recite::find(&reciter).ok_or("unknown reciter")?;
+    let surah = surah.clamp(1, 114);
+    reciting(&shared).enqueue(r, surah, mushaf::ayah_count(surah))
+}
+
+#[tauri::command]
+fn recite_repeat(shared: State<Shared>, mode: u8) { reciting(&shared).set_repeat(mode); }
+
+#[tauri::command]
+fn recite_jump(shared: State<Shared>, surah: u16) { reciting(&shared).jump(surah); }
+
+#[tauri::command]
+fn recite_remove(shared: State<Shared>, surah: u16) { reciting(&shared).remove(surah); }
+
+#[tauri::command]
 fn recite_preview(shared: State<Shared>, reciter: String) {
     if let Some(r) = recite::find(&reciter) {
         reciting(&shared).preview(r);
@@ -669,6 +688,201 @@ fn recite_preview(shared: State<Shared>, reciter: String) {
 #[tauri::command]
 fn recite_control(shared: State<Shared>, action: String) {
     reciting(&shared).control(&action);
+}
+
+#[derive(Serialize)]
+struct TafsirPackRow { id: &'static str, ar: &'static str, en: &'static str, bytes: u64 }
+
+#[derive(Serialize)]
+struct TafsirList { installed: Vec<tafsir::Edition>, packs: Vec<TafsirPackRow> }
+
+#[tauri::command]
+fn tafsir_list(lib: State<tafsir::Library>) -> TafsirList {
+    let installed = lib.installed();
+    let packs = tafsir::PACKS.iter().filter(|p| !installed.iter().any(|e| e.id == p.id))
+        .map(|p| TafsirPackRow { id: p.id, ar: p.ar, en: p.en, bytes: p.bytes }).collect();
+    TafsirList { installed, packs }
+}
+
+#[tauri::command]
+fn tafsir_get(lib: State<tafsir::Library>, id: String, surah: u16, ayah: u16) -> Option<tafsir::Text> {
+    lib.get(&id, surah.clamp(1, 114), ayah.max(1))
+}
+
+#[derive(Clone, Serialize)]
+struct TafsirProgress { id: String, done: u64, total: u64 }
+
+#[tauri::command]
+async fn tafsir_download(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib = app.state::<tafsir::Library>();
+        lib.download(&id, |done, total| { let _ = app.emit("tafsir-progress", TafsirProgress { id: id.clone(), done, total }); })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tafsir_import(app: AppHandle, data: Vec<u8>) -> Result<tafsir::Edition, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<tafsir::Library>().import(&data)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn tafsir_delete(lib: State<tafsir::Library>, id: String) -> Result<(), String> {
+    lib.delete(&id)
+}
+
+/// Every 12 hours (first a minute after start): is a newer Emran Desktop out? Tell once per version.
+fn watch_updates(app: AppHandle) {
+    std::thread::sleep(Duration::from_secs(60));
+    loop {
+        if let Some(latest) = update::latest() {
+            let watch = app.state::<update::Watch>();
+            let current = { let mut s = watch.status.lock().unwrap(); s.latest = Some(latest.clone()); s.checked = true; s.current.clone() };
+            let _ = app.emit("update-status", watch.status.lock().unwrap().clone());
+            let shared = app.state::<Shared>();
+            let on = shared.settings.lock().unwrap().update_notice;
+            let told = shared.store.lock().unwrap().get("update_told").and_then(|v| v.as_str().map(str::to_string));
+            if on && update::newer(&latest, &current) && told.as_deref() != Some(latest.as_str()) {
+                let ar = shared.settings.lock().unwrap().lang != "en";
+                let (title, body) = if ar {
+                    (format!("إصدار جديد من عِمران: {latest}"), "افتح الإعدادات ← التحديثات".to_string())
+                } else {
+                    (format!("Emran {latest} is out"), "Settings > Updates".to_string())
+                };
+                if app.notification().builder().title(&title).body(&body).show().is_ok() {
+                    let mut store = shared.store.lock().unwrap();
+                    store.insert("update_told".into(), serde_json::Value::String(latest.clone()));
+                    let _ = std::fs::write(&shared.store_path, serde_json::to_string(&*store).unwrap_or_default());
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(12 * 3600));
+    }
+}
+
+#[tauri::command]
+fn update_status(watch: State<update::Watch>) -> update::Status { watch.status.lock().unwrap().clone() }
+
+/// Opens the release page in the system browser (the only address this can open).
+#[tauri::command]
+fn open_releases() {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", update::RELEASES]).spawn();
+    #[cfg(not(target_os = "windows"))]
+    let _ = std::process::Command::new("xdg-open").arg(update::RELEASES).spawn();
+}
+
+fn now_ms() -> i64 { Timestamp::now().as_millisecond() }
+fn app_ar(app: &AppHandle) -> bool { app.state::<Shared>().settings.lock().unwrap().lang != "en" }
+
+#[derive(Serialize)]
+struct KhatmahRow { id: String, name: String, done: usize, members: usize }
+#[derive(Serialize)]
+struct KhatmahOverview { groups: Vec<KhatmahRow>, name: String, avatar: u8 }
+
+#[tauri::command]
+fn khatmah_overview(store: State<khatmah::Store>) -> KhatmahOverview {
+    let (name, avatar) = store.profile();
+    let groups = store.groups().into_iter().map(|(g, _)| KhatmahRow { id: g.id.clone(), name: g.name.clone(), done: g.done_count(), members: g.active().len() }).collect();
+    KhatmahOverview { groups, name, avatar }
+}
+
+#[derive(Serialize)]
+struct JuzView { n: u8, state: khatmah::JuzState, by: Option<String>, at: i64 }
+#[derive(Serialize)]
+struct MemberView { id: String, name: String, avatar: u8, done: usize, reading: Vec<u8>, active: bool }
+#[derive(Serialize)]
+struct GroupView { id: String, name: String, me: Option<String>, owner: bool, members: Vec<MemberView>, juz: Vec<JuzView> }
+
+fn group_view(g: &khatmah::Group, me: Option<String>, owner: bool) -> GroupView {
+    let names = g.display_names();
+    let members = g.members.values().map(|m| MemberView {
+        id: m.id.clone(), name: names.get(&m.id).cloned().unwrap_or_else(|| m.name.clone()), avatar: m.avatar,
+        done: g.done_by(&m.id), reading: g.reading_by(&m.id), active: !g.left.contains(&m.id),
+    }).collect();
+    let juz = (1..=khatmah::JUZ).map(|n| { let h = g.holder(n); JuzView { n, state: h.as_ref().map(|h| h.state).unwrap_or(khatmah::JuzState::None), by: h.as_ref().map(|h| h.by.clone()), at: h.map(|h| h.at).unwrap_or(0) } }).collect();
+    GroupView { id: g.id.clone(), name: g.name.clone(), me, owner, members, juz }
+}
+
+#[tauri::command]
+fn khatmah_group(store: State<khatmah::Store>, id: String) -> Option<GroupView> {
+    store.load(&id).map(|(g, me, owner)| group_view(&g, me, owner))
+}
+
+/// The creator's first upload happens right away (the relay makes the first writer the owner).
+fn sync_soon(app: &AppHandle, id: String) {
+    let app = app.clone();
+    std::thread::spawn(move || { let _ = app.state::<khatmah::Store>().sync(&id, now_ms()); let _ = app.emit("khatmah-changed", id); });
+}
+
+#[tauri::command]
+fn khatmah_create(app: AppHandle, store: State<khatmah::Store>, name: String, my_name: String, avatar: u8) -> String {
+    let g = store.create(&name, &my_name, avatar);
+    sync_soon(&app, g.id.clone());
+    g.id
+}
+
+#[tauri::command]
+fn khatmah_join(app: AppHandle, store: State<khatmah::Store>, invite: String, my_name: String, avatar: u8) -> Result<String, String> {
+    let g = store.join(&invite, &my_name, avatar, now_ms())?;
+    sync_soon(&app, g.id.clone());
+    Ok(g.id)
+}
+
+/// Several changes as me: [(juz, "reading"|"done"|"none")]. Returns the juz that were refused (someone else's).
+#[tauri::command]
+fn khatmah_mark(app: AppHandle, store: State<khatmah::Store>, id: String, changes: Vec<(u8, String)>) -> Vec<u8> {
+    let mut refused = Vec::new();
+    for (juz, s) in changes {
+        let state = match s.as_str() { "reading" => khatmah::JuzState::Reading, "done" => khatmah::JuzState::Done, _ => khatmah::JuzState::None };
+        if store.mark(&id, juz, state, now_ms()).is_err() { refused.push(juz); }
+    }
+    sync_soon(&app, id);
+    refused
+}
+
+#[tauri::command]
+fn khatmah_invite(store: State<khatmah::Store>, id: String) -> Option<String> { store.invite(&id) }
+
+#[derive(Serialize)]
+struct SyncResult { changed: bool, ended: bool, news: Vec<String> }
+
+#[tauri::command]
+async fn khatmah_sync(app: AppHandle, id: String) -> Option<SyncResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ar = app_ar(&app);
+        let c = app.state::<khatmah::Store>().sync(&id, now_ms())?;
+        Some(SyncResult { changed: c.after != c.before, ended: c.ended, news: if c.ended { vec![] } else { khatmah::news(&c.before, &c.after, c.me.as_deref(), ar) } })
+    }).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn khatmah_leave(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<khatmah::Store>().leave(&id)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn khatmah_end(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<khatmah::Store>().end(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// Every 15 minutes while any group exists: sync each and post friends' news, as the phone's worker does.
+fn khatmah_background(app: AppHandle) {
+    std::thread::sleep(Duration::from_secs(90));
+    loop {
+        let store = app.state::<khatmah::Store>();
+        for (g, _) in store.groups() {
+            let Some(c) = store.sync(&g.id, now_ms()) else { continue };
+            let ar = app_ar(&app);
+            let lines = if c.ended { vec![if ar { "أنهى صاحب المجموعة الختمة للجميع".to_string() } else { "The creator ended this group for everyone".to_string() }] } else { khatmah::news(&c.before, &c.after, c.me.as_deref(), ar) };
+            if !lines.is_empty() {
+                let _ = app.notification().builder().title(&c.before.name).body(&lines.join("\n")).show();
+                let _ = app.emit("khatmah-changed", g.id.clone());
+            }
+        }
+        std::thread::sleep(Duration::from_secs(15 * 60));
+    }
 }
 
 #[tauri::command]
@@ -845,6 +1059,13 @@ pub fn run() {
                 reciting: OnceLock::new(),
                 download_cancel: Arc::new(AtomicBool::new(false)),
             });
+            app.manage(update::Watch { status: std::sync::Mutex::new(update::Status { current: app.package_info().version.to_string(), latest: None, checked: false }) });
+            let update_handle = handle.clone();
+            std::thread::spawn(move || watch_updates(update_handle));
+            app.manage(khatmah::Store::new(app.path().app_data_dir()?.join("khatmah.json")));
+            let khatmah_handle = handle.clone();
+            std::thread::spawn(move || khatmah_background(khatmah_handle));
+            app.manage(tafsir::Library::new(app.path().app_data_dir()?.join("tafsir")));
             let audio_root = app.path().app_data_dir()?.join("audio");
             let recite_handle = handle.clone();
             let reciting = recite::Reciting::spawn(recite::Store::new(audio_root), move |state| {
@@ -890,6 +1111,10 @@ pub fn run() {
             recite_play,
             recite_preview,
             recite_control,
+            recite_enqueue,
+            recite_repeat,
+            recite_jump,
+            recite_remove,
             hadith_search,
             mushaf_page,
             hadith_chapters,
@@ -898,7 +1123,23 @@ pub fn run() {
             occasions,
             preview_adhan,
             stop_adhan,
-            get_card
+            get_card,
+            tafsir_list,
+            tafsir_get,
+            tafsir_download,
+            tafsir_import,
+            tafsir_delete,
+            update_status,
+            open_releases,
+            khatmah_overview,
+            khatmah_group,
+            khatmah_create,
+            khatmah_join,
+            khatmah_mark,
+            khatmah_invite,
+            khatmah_sync,
+            khatmah_leave,
+            khatmah_end
         ])
         .run(tauri::generate_context!())
         .expect("error while running Emran");

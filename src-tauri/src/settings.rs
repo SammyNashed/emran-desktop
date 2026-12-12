@@ -107,6 +107,8 @@ pub struct Settings {
     /// Minutes before each adhan for the quiet countdown notification; 0 is off.
     pub countdown: u32,
     pub reciter: String,
+    /// One quiet notification when a new version of Emran Desktop is out (the phone's Settings > Updates switch).
+    pub update_notice: bool,
 }
 
 impl Default for Settings {
@@ -134,6 +136,7 @@ impl Default for Settings {
             quiet: None,
             countdown: 15,
             reciter: "alafasy".into(),
+            update_notice: true,
         }
     }
 }

@@ -380,6 +380,15 @@ function renderSettings() {
   row(general, tr('اللغة', 'Language'), ar() ? 'العربية' : 'English', () => choice(tr('اللغة', 'Language'), [['ar', 'العربية'], ['en', 'English']], s.lang, (v) => save({ lang: v })));
   row(general, tr('صيغة الوقت', 'Time format'), s.clock24 ? tr('24 ساعة', '24-hour') : tr('12 ساعة', '12-hour'), () => choice(tr('صيغة الوقت', 'Time format'), [['24', tr('24 ساعة', '24-hour')], ['12', tr('12 ساعة', '12-hour')]], s.clock24 ? '24' : '12', (v) => save({ clock24: v === '24' })));
   toggleRow(general, tr('التشغيل مع النظام', 'Start with the system'), s.autostart, () => invoke('set_autostart', { on: !s.autostart }).then(refresh));
+  // Updates, like the phone's Settings > Updates: a quiet notice only, nothing installs by itself.
+  toggleRow(general, tr('إشعار بالإصدار الجديد', 'Tell me about new versions'), s.update_notice, () => save({ update_notice: !s.update_notice }));
+  invoke('update_status').then((u) => {
+    if (!$('rows-general') || $('settings').hidden) return;
+    const v = (s) => s.split('.').map(Number), cmp = (a, b) => { for (let k = 0; k < Math.max(a.length, b.length); k++) { const d = (a[k] ?? 0) - (b[k] ?? 0); if (d) return d; } return 0; };
+    const newer = !!u.latest && cmp(v(u.latest), v(u.current)) > 0;
+    const value = newer ? tr(`${u.current} · متوفّر ${u.latest}`, `${u.current} · ${u.latest} is out`) : u.current;
+    row(general, tr('الإصدار', 'Version'), value, newer ? () => invoke('open_releases') : null);
+  });
 }
 
 function render() {
@@ -543,8 +552,8 @@ let current = 'home';
 function go(name) {
   current = name;
   document.body.classList.remove('reading');
-  for (const id of ['home', 'quran', 'adhkar', 'tasbeeh', 'hadith', 'saved', 'calendar', 'settings']) $(id).hidden = id !== name;
-  for (const b of $('nav').querySelectorAll('.nav-item')) b.classList.toggle('active', b.dataset.page === name);
+  for (const id of ['home', 'quran', 'khatmah', 'adhkar', 'tasbeeh', 'hadith', 'saved', 'calendar', 'settings']) $(id).hidden = id !== name;
+  for (const b of $('nav').querySelectorAll('.nav-item')) b.classList.toggle('active', b.dataset.page === (name === 'khatmah' ? 'quran' : name));
   placePill();
   const page = $(name);
   page.classList.remove('enter');

@@ -2,12 +2,17 @@
 
 Prayer times and adhan for Windows and Linux. The desktop companion to [Emran for Android](https://github.com/SammyNashed/Emran).
 
-- Fully offline. The app makes no network calls and collects nothing.
+- Offline first, and collects nothing. It goes online only when you ask: to download a surah's recitation or a tafsir, to sync a group khatmah (encrypted on your computer first), and to check GitHub for a new version.
 - Prayer times computed on your computer with the same maths and defaults as the Android app.
 - Arabic first, with an English toggle.
 - Lives in the tray with the next prayer and its countdown. Closing the window keeps it running.
 - The adhan plays at prayer time with a quiet notification and a one-click Stop card.
 - Reciters: Ahmad Al-Nafees, Mishary Alafasy and Saad Al-Ghamdi, short or full.
+- The Madinah mushaf, drawn natively with tajweed, and eleven reciters you download a surah at a time. Repeat an ayah or a surah, and queue several surahs.
+- Tafsir: Al-Mukhtasar built in (Arabic and English); Al-Muyassar, As-Sa'di and Al-Jalalayn download when you ask, or add a `.emtafsir` file.
+- Khatmah: your own, from how far you read, and group khatmahs with friends, juz by juz. Groups sync with Emran on Android: phones and computers can share one khatmah.
+- Adhkar, masbaha, sahih hadith, a Hijri calendar, and saved ayat.
+- A quiet notice when a new version is out (Settings), nothing installs by itself.
 
 ## Install
 

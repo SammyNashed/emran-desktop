@@ -1,6 +1,6 @@
 [package]
 name = "emran-desktop"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Emran prayer times for Windows and Linux"
@@ -29,3 +29,9 @@ ropus = "0.12.18"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 rustybuzz = "0.20.1"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+sha2 = "0.10"
+aes-gcm = "0.10"
+base64 = "0.21"
+crc32fast = "1"
+getrandom = "0.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }

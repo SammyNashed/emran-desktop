@@ -9,6 +9,8 @@
   $('player-prev').addEventListener('click', () => Recite.control('previous'));
   $('player-next').addEventListener('click', () => Recite.control('next'));
   $('player-stop').addEventListener('click', () => Recite.control('stop'));
+  $('player-repeat').addEventListener('click', () => Recite.repeatDialog());
+  $('player-queue').addEventListener('click', () => Recite.queueDialog());
   $('player').addEventListener('dblclick', () => { const st = Recite.state; if (st) { go('quran'); Pages.quran.open(st.surah, Math.max(1, st.ayah)); } });
   setInterval(tick, 1000);
   setInterval(() => { updateSky(); updateTrack(); }, 30000);

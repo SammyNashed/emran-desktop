@@ -210,6 +210,10 @@ pub struct State {
     pub playing: bool,
     pub preview: bool,
     pub whole: bool,
+    /// 0 off, 1 the ayah again and again, 2 the surah again and again (the phone's `QuranAudio.Repeat`).
+    pub repeat: u8,
+    /// The surahs in the queue, in order.
+    pub queue: Vec<u16>,
 }
 
 enum Command {
@@ -219,6 +223,10 @@ enum Command {
     Next,
     Previous,
     Stop,
+    Repeat(u8),
+    Enqueue { reciter: String, items: Vec<Item> },
+    Jump(u16),
+    Remove(u16),
 }
 
 #[derive(Clone)]
@@ -255,6 +263,7 @@ impl Reciting {
         thread::spawn(move || {
             let mut queue: Option<Queue> = None;
             let mut last: Option<State> = None;
+            let mut repeat: u8 = 0;
             loop {
                 let command = match inbox.recv_timeout(Duration::from_millis(150)) {
                     Ok(c) => Some(c),
@@ -291,12 +300,46 @@ impl Reciting {
                         let i = q.index.saturating_sub(1);
                         restart(q, i);
                     },
+                    Some(Command::Repeat(mode)) => repeat = mode.min(2),
+                    Some(Command::Enqueue { reciter, items }) => {
+                        if let Some(q) = queue.as_mut().filter(|q| q.reciter == reciter && !q.preview) {
+                            let s = items.first().map(|i| i.surah);
+                            if !q.items.iter().any(|i| Some(i.surah) == s) { q.items.extend(items); }
+                        }
+                    }
+                    Some(Command::Jump(surah)) => if let Some(q) = queue.as_mut() {
+                        if let Some(i) = q.items.iter().position(|i| i.surah == surah) { restart(q, i); }
+                    },
+                    Some(Command::Remove(surah)) => if let Some(q) = queue.as_mut() {
+                        let (cur_surah, cur_ayah) = (q.items[q.index].surah, q.items[q.index].ayah);
+                        let mut surahs: Vec<u16> = q.items.iter().map(|i| i.surah).collect();
+                        surahs.dedup();
+                        if surahs.len() <= 1 { queue = None; } else {
+                            let first = q.items.iter().position(|i| i.surah == surah).unwrap_or(0);
+                            q.items.retain(|i| i.surah != surah);
+                            if cur_surah == surah {
+                                // The surah playing was removed: carry on with whatever came after it.
+                                let i = first.min(q.items.len() - 1);
+                                restart(q, i);
+                            } else {
+                                // Something else went: the same ayah keeps playing, only its place moved.
+                                q.index = q.items.iter().position(|i| i.surah == cur_surah && i.ayah == cur_ayah).unwrap_or(0);
+                            }
+                        }
+                    },
                     None => {}
                 }
-                // The current ayah ended: on to the next, or finish.
+                // The current ayah ended: again (repeat), on to the next, or finish.
                 if let Some(q) = queue.as_mut() {
                     if !q.player.is_paused() && q.player.empty() {
-                        let i = q.index + 1;
+                        let surah = q.items[q.index].surah;
+                        let i = if repeat == 1 && !q.preview {
+                            q.index
+                        } else if repeat == 2 && !q.preview && q.items.get(q.index + 1).map(|n| n.surah) != Some(surah) {
+                            q.items.iter().position(|i| i.surah == surah).unwrap_or(0)
+                        } else {
+                            q.index + 1
+                        };
                         if i >= q.items.len() || !restart(q, i) {
                             queue = None;
                         }
@@ -304,7 +347,9 @@ impl Reciting {
                 }
                 let now = queue.as_ref().map(|q| {
                     let item = &q.items[q.index];
-                    State { reciter: q.reciter.clone(), surah: item.surah, ayah: item.ayah, playing: !q.player.is_paused(), preview: q.preview, whole: q.whole }
+                    let mut surahs: Vec<u16> = q.items.iter().map(|i| i.surah).collect();
+                    surahs.dedup();
+                    State { reciter: q.reciter.clone(), surah: item.surah, ayah: item.ayah, playing: !q.player.is_paused(), preview: q.preview, whole: q.whole, repeat, queue: if q.preview { vec![] } else { surahs } }
                 });
                 if now != last {
                     changed(now.clone());
@@ -326,6 +371,19 @@ impl Reciting {
         let items = self.store.items(r, surah, from, ayat);
         self.commands.send(Command::Play { reciter: r.id.into(), whole: r.whole_surah(), items, preview: false }).map_err(|e| e.to_string())
     }
+
+    /// Adds a downloaded surah to the end of the queue (same reciter only, as on the phone).
+    pub fn enqueue(&self, r: &Reciter, surah: u16, ayat: u16) -> Result<(), String> {
+        if !self.store.installed(r.id, surah) {
+            return Err("not downloaded".into());
+        }
+        let items = self.store.items(r, surah, 1, ayat);
+        self.commands.send(Command::Enqueue { reciter: r.id.into(), items }).map_err(|e| e.to_string())
+    }
+
+    pub fn set_repeat(&self, mode: u8) { let _ = self.commands.send(Command::Repeat(mode)); }
+    pub fn jump(&self, surah: u16) { let _ = self.commands.send(Command::Jump(surah)); }
+    pub fn remove(&self, surah: u16) { let _ = self.commands.send(Command::Remove(surah)); }
 
     pub fn preview(&self, r: &Reciter) {
         let items = vec![Item { surah: 1, ayah: 2, sound: Sound::Preview(r.preview) }];
