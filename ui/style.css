@@ -638,3 +638,6 @@ body:has(#player:not([hidden])) .m-stage { padding-bottom: calc(var(--u) * 84); 
 @media (prefers-reduced-motion: reduce) { .k-tab, .k-hero.up, .k-hero.down { animation: none; } }
 .k-hero-actions { width: min(100%, calc(var(--u) * 360)); } .k-hero-two .action { white-space: nowrap; padding: 0 calc(var(--u) * 10); }
 .k-body > * { flex: none; }
+/* The back chevron points right (Arabic); in English it must point left. */
+[dir="ltr"] .back-arrow { transform: scaleX(-1); }
+.k-dock { background: rgb(12 22 48 / .88); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
