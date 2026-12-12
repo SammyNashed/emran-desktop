@@ -1,4 +1,8 @@
 <p align="center">
+  🌐 <strong>English</strong> · <a href="README.ar.md">العربية</a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/icon.png" alt="Emran" width="112" height="112" />
 </p>
 
