@@ -47,14 +47,14 @@
       604 pages as two facing pages, drawn on your computer with the King Fahd Complex font and tajweed colours. Eleven reciters, downloaded a surah at a time; repeat an ayah or a surah, or queue several surahs.
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/tafsir.webp" alt="Tafsir of Al-Baqarah 2:3 beside the mushaf" width="420" /><br />
+      <img src="docs/screenshots/tafsir.webp" alt="Tafsir of Al-Fatihah 1:1 beside the mushaf" width="420" /><br />
       <strong>Tafsir for every ayah</strong><br />
       Click any ayah for its translation and tafsir. Al-Mukhtasar is built in, in Arabic and English; Al-Muyassar, As-Sa'di and Al-Jalalayn download when you ask for them.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/khatmah.webp" alt="A group khatmah: thirty juz on a shelf of glass volumes" width="420" /><br />
+      <img src="docs/screenshots/khatmah.webp" alt="A group khatmah: thirty juz on a shelf" width="420" /><br />
       <strong>Khatmah, alone or with friends</strong><br />
       The 30 juz on a shelf: take one, and it stays yours until you let it go. Invite friends with a code; groups stay in sync with Emran on Android, so phones and computers can share one khatmah.
     </td>

@@ -5,9 +5,12 @@ const Onboarding = (() => {
 
   function finish() {
     $('onboarding').classList.add('gone');
+    document.body.classList.remove('setup');
+    EmranSky.hour(null);
     save({ onboarded: true });
     setTimeout(() => { $('onboarding').hidden = true; $('onboarding').classList.remove('gone'); }, 500);
     go('home');
+    EmranSky.look('home');
   }
 
   function copy(h, p) {
@@ -18,14 +21,15 @@ const Onboarding = (() => {
   }
 
   function welcome(right) {
-    const pick = (code, text) => button(`choice${snap.settings.lang === code ? ' selected' : ''}`, text, () => save({ lang: code }).then(draw));
-    right.append(el('h2', '', tr('اختر لغتك', 'Choose your language')), pick('ar', 'العربية'), pick('en', 'English'));
-    return copy(tr('عِمران', 'Emran'), tr('الصلاة والقرآن والأذكار، بهدوء ودون إنترنت', 'Prayer, Quran and dhikr, quietly and offline.'));
+    const pick = (code, text) => { const b = button(`choice${snap.settings.lang === code ? ' selected' : ''}`, text, () => save({ lang: code }).then(draw)); if (snap.settings.lang === code) b.insertAdjacentHTML('beforeend', CHECK); return b; };
+    right.classList.add('big');
+    right.append(pick('ar', 'العربية'), pick('en', 'English'));
+    return copy(tr('عِمران', 'Emran'), tr('الصلاة والقرآن والأذكار\nبهدوء، ودون إنترنت', 'Prayer, Quran and dhikr,\nquietly and offline.'));
   }
 
   function location(right) {
     const search = document.createElement('input');
-    search.type = 'text'; search.placeholder = tr('بحث', 'Search'); search.value = term;
+    search.type = 'text'; search.placeholder = tr('ابحث عن مدينة أو دولة', 'Search a city or country'); search.value = term;
     const list = el('div', 'list');
     const fill = () => {
       const q = search.value.trim().toLowerCase();
@@ -35,6 +39,8 @@ const Onboarding = (() => {
           city = c;
           await save({ city: c.name, lat: c.lat, lon: c.lon, zone: c.zone });
           fill();
+          // The answer takes the question's place.
+          const title = $('onboarding').querySelector('.onb-copy h1'); if (title) title.textContent = ar() ? c.name_ar : c.name;
         });
         if (chosen) b.insertAdjacentHTML('beforeend', CHECK);
         return b;
@@ -43,7 +49,7 @@ const Onboarding = (() => {
     search.addEventListener('input', () => { term = search.value; fill(); });
     fill();
     right.append(search, list);
-    return copy(tr('أين أنت؟', 'Where are you?'), tr('لحساب مواقيت الصلاة في مدينتك.', 'To work out the prayer times for your city.'));
+    return copy(city ? (ar() ? city.name_ar : city.name) : tr('أين أنت؟', 'Where are you?'), tr('لحساب مواقيت الصلاة في مدينتك.', 'To work out the prayer times for your city.'));
   }
 
   function adhan(right) {
@@ -61,7 +67,7 @@ const Onboarding = (() => {
     const length = el('div', 'segmented');
     length.append(button(s.full ? '' : 'on', tr('أوّله فقط', 'Opening only'), () => save({ full: false }).then(draw)), button(s.full ? 'on' : '', tr('الأذان كاملًا', 'The whole adhan'), () => save({ full: true }).then(draw)));
     right.append(length);
-    return copy(tr('التذكير بالصلاة', 'Prayer reminders'), tr('ينبّهك عِمران عند كل صلاة، دون أن يرسل شيئًا إلى أي مكان.', 'Emran tells you at each prayer, and sends nothing anywhere.'));
+    return copy(tr('التذكيرات', 'Reminders'), tr('ينبّهك عِمران عند كل صلاة، دون أن يرسل شيئًا إلى أي مكان.', 'Emran tells you at each prayer, and sends nothing anywhere.'));
   }
 
   function review(right) {
@@ -81,22 +87,17 @@ const Onboarding = (() => {
     const root = $('onboarding');
     root.replaceChildren();
     const panel = el('div', 'onb enter');
-    const left = el('div', 'onb-left');
-    const right = el('div', 'onb-right glass');
-    const head = VIEWS[step](right);
-    if (step === 0) left.insertAdjacentHTML('beforeend', '<img class="onb-mark" src="img/icon.svg" alt="">');
-    left.append(head);
-    const dots = el('div', 'dots');
-    for (let i = 0; i < STEPS; i++) dots.append(el('span', i === step ? 'on' : ''));
-    left.append(dots);
-    const nav = el('div', 'footer');
+    const body = el('div', 'onb-body');
+    panel.append(VIEWS[step](body), body);
+    const nav = el('div', 'onb-foot');
+    nav.append(button('primary-pill', step === 0 ? tr('ابدأ', 'Get started') : step === STEPS - 1 ? tr('ابدأ باستخدام عِمران', 'Start using Emran') : tr('متابعة', 'Continue'), () => { if (step === STEPS - 1) finish(); else { step += 1; draw(); } }));
     if (step > 0) nav.append(button('action', tr('رجوع', 'Back'), () => { step -= 1; draw(); }));
-    nav.append(button('action primary', step === 0 ? tr('ابدأ', 'Get started') : step === STEPS - 1 ? tr('ابدأ باستخدام عِمران', 'Start using Emran') : tr('متابعة', 'Continue'), () => { if (step === STEPS - 1) finish(); else { step += 1; draw(); } }));
-    right.append(nav);
-    panel.append(left, right);
+    panel.append(nav);
     root.append(panel);
-    EmranSky.drawStars();
+    // Each step is a later hour, as on the phone; the light glides there.
+    EmranSky.look(step === 0 || step === STEPS - 1 ? 'home' : 'setup');
+    EmranSky.hour([405, 570, 1035, 1210][step]);
   }
 
-  return { start() { step = 0; $('onboarding').hidden = false; draw(); } };
+  return { start() { step = 0; document.body.classList.add('setup'); $('onboarding').hidden = false; draw(); } };
 })();

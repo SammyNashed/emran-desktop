@@ -5,15 +5,16 @@
   <title>عِمران</title>
   <link rel="stylesheet" href="style.css">
   <style>
-    html, body { background: #1a1c44; color: #fff; }
-    body { height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 20px 24px; }
-    #title { font-size: 30px; font-weight: 600; text-align: center; }
-    #stop { min-height: 84px; border-radius: 26px; font-size: 30px; margin: 0; padding: 0; }
+    body { height: 100vh; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 26px 6px; }
+    #title { position: relative; font-size: 34px; font-weight: 300; color: var(--sky-ink); }
+    #stop { position: relative; flex: none; min-height: 60px; margin: 0; padding: 0 28px; border-radius: 30px; font-size: 20px; }
   </style>
 </head>
 <body>
+  <canvas id="valley" aria-hidden="true"></canvas>
   <div id="title"></div>
   <button id="stop" class="stop-button" type="button"></button>
+  <script src="valley.js"></script>
   <script src="adhan.js"></script>
 </body>
 </html>

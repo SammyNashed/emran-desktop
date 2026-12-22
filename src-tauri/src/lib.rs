@@ -3,6 +3,7 @@
 mod audio;
 mod hadith;
 mod khatmah;
+mod notify;
 mod mushaf;
 mod recite;
 mod tafsir;
@@ -26,7 +27,6 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_notification::NotificationExt;
 
 /// How late an adhan may still play, for example just after the laptop wakes up. Past this it is
 /// skipped rather than blasting out an hour after the prayer.
@@ -315,8 +315,8 @@ fn start_sound(app: &AppHandle, prayer_key: &str) {
 fn show_card(app: &AppHandle, title: String) {
     *app.state::<Shared>().card_title.lock().unwrap() = title;
     close_card(app);
-    const WIDTH: f64 = 460.0;
-    const HEIGHT: f64 = 196.0;
+    const WIDTH: f64 = 480.0;
+    const HEIGHT: f64 = 170.0;
     const MARGIN: f64 = 24.0;
     let built = WebviewWindowBuilder::new(app, "adhan", WebviewUrl::App("adhan.html".into()))
         .title("عِمران")
@@ -358,9 +358,7 @@ fn fire_adhan(app: &AppHandle, prayer: Prayer, day: Date) {
         (_, true) => (format!("صلاة {name}"), format!("حان الآن وقت صلاة {name} في {city}")),
         (_, false) => (format!("{name} Prayer"), format!("It is now time for {name} prayer in {city}")),
     };
-    if let Err(error) = app.notification().builder().title(&title).body(&body).show() {
-        eprintln!("notification failed: {error}");
-    }
+    notify::show(app, &title, &body, Some(prayer));
     // Quiet hours: the notification still comes, the adhan stays silent (the phone vibrates instead).
     let local = settings.options().zone.to_datetime(Timestamp::now());
     let quiet = settings.quiet.as_ref().is_some_and(|q| q.covers(local.date().weekday().to_monday_zero_offset() as u8, local.hour() as u16 * 60 + local.minute() as u16));
@@ -403,7 +401,7 @@ fn countdown(app: &AppHandle, settings: &Settings, options: &Options, now: Times
     } else {
         (format!("{name} in {minutes} min"), format!("Adhan at {at}"))
     };
-    let _ = app.notification().builder().title(&title).body(&body).show();
+    notify::show(app, &title, &body, Some(event.prayer));
 }
 
 /// Checks the wall clock twice a second instead of sleeping until the prayer, so it stays right
@@ -750,7 +748,7 @@ fn watch_updates(app: AppHandle) {
                 } else {
                     (format!("Emran {latest} is out"), "Settings > Updates".to_string())
                 };
-                if app.notification().builder().title(&title).body(&body).show().is_ok() {
+                if notify::show(&app, &title, &body, None) {
                     let mut store = shared.store.lock().unwrap();
                     store.insert("update_told".into(), serde_json::Value::String(latest.clone()));
                     let _ = std::fs::write(&shared.store_path, serde_json::to_string(&*store).unwrap_or_default());
@@ -877,7 +875,7 @@ fn khatmah_background(app: AppHandle) {
             let ar = app_ar(&app);
             let lines = if c.ended { vec![if ar { "أنهى صاحب المجموعة الختمة للجميع".to_string() } else { "The creator ended this group for everyone".to_string() }] } else { khatmah::news(&c.before, &c.after, c.me.as_deref(), ar) };
             if !lines.is_empty() {
-                let _ = app.notification().builder().title(&c.before.name).body(&lines.join("\n")).show();
+                notify::show(&app, &c.before.name, &lines.join("\n"), None);
                 let _ = app.emit("khatmah-changed", g.id.clone());
             }
         }
@@ -1001,7 +999,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     let second = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&info, &first, &open, &stop, &mute, &second, &quit])?;
     let icon = TrayIconBuilder::with_id("emran")
-        .icon(app.default_window_icon().cloned().expect("bundled icon"))
+        // The bare pillars: at tray size the icon's water turns to scratches (the phone's status bar uses them bare too).
+        .icon(tauri::image::Image::from_bytes(include_bytes!("../art/tray.png"))?)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -1033,7 +1032,6 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_FLAG])))
         .setup(|app| {
             let handle = app.handle().clone();
