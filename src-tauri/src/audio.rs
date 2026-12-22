@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::io::Cursor;
 use std::num::NonZero;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -272,6 +273,41 @@ impl Audio {
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }
+}
+
+/// The bead's click in Tasbeeh and Adhkar. It is played here because the AppImage's web engine has no sound
+/// parts and freezes when a page asks for audio. The device stays open between quick clicks, then closes.
+pub fn click() {
+    static CLICKS: OnceLock<Sender<()>> = OnceLock::new();
+    let clicks = CLICKS.get_or_init(|| {
+        let (clicks, inbox) = mpsc::channel();
+        thread::spawn(move || {
+            let mut open: Option<Playing> = None;
+            loop {
+                match inbox.recv_timeout(Duration::from_secs(5)) {
+                    Ok(()) => {
+                        // Clicks that piled up while the device opened are one sound, not a burst.
+                        while inbox.try_recv().is_ok() {}
+                        if open.is_none() {
+                            open = DeviceSinkBuilder::open_default_sink().ok().map(|mut sink| {
+                                sink.log_on_drop(false);
+                                Playing { id: 0, player: Player::connect_new(sink.mixer()), _sink: sink }
+                            });
+                        }
+                        let bytes: &'static [u8] = include_bytes!("../audio/masbaha.ogg");
+                        if let (Some(p), Ok(reader)) = (open.as_mut(), OggStreamReader::new(Cursor::new(bytes))) {
+                            p.player = Player::connect_new(p._sink.mixer());
+                            p.player.append(VorbisSource { reader, pending: VecDeque::new() });
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => open = None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        });
+        clicks
+    });
+    let _ = clicks.send(());
 }
 
 #[cfg(test)]

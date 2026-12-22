@@ -527,6 +527,11 @@ fn set_autostart(app: AppHandle, shared: State<Shared>, on: bool) -> bool {
 }
 
 #[tauri::command]
+fn bead_click() {
+    audio::click();
+}
+
+#[tauri::command]
 fn toggle_mute(app: AppHandle, shared: State<Shared>) {
     let muted = shared.settings.lock().unwrap().muted;
     set_muted(&app, !muted);
@@ -1098,6 +1103,7 @@ pub fn run() {
             update_settings,
             set_autostart,
             toggle_mute,
+            bead_click,
             toggle_bell,
             store_get,
             store_set,

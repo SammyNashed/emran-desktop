@@ -16,7 +16,8 @@ const Saved = (() => {
   return { load, has, toggle, all: () => items ?? [] };
 })();
 
-const Click = { muted: false, audio: new Audio('audio/masbaha.ogg'), play() { if (this.muted) return; try { this.audio.currentTime = 0; this.audio.play().catch(() => {}); } catch (_) {} } };
+// Played by the app itself, never by the page: the AppImage's web engine freezes on page audio.
+const Click = { muted: false, play() { if (!this.muted) invoke('bead_click'); } };
 
 // Recitation: what is playing, downloads in flight, and the bar that follows you between pages.
 const Recite = (() => {
